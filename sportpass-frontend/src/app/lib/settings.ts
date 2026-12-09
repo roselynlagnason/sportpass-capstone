@@ -15,6 +15,12 @@ export type SystemSettings = {
   student_qr_ttl_seconds: number;
   min_minutes_before_time_out: number;
   notify_on_activity_change: boolean;
+  email_verification_enabled: boolean;
+  email_notifications_enabled: boolean;
+  default_time_in_start: string;
+  default_time_in_end: string;
+  default_time_out_start: string;
+  default_time_out_end: string;
 };
 
 export const DEFAULT_SETTINGS: SystemSettings = {
@@ -31,6 +37,12 @@ export const DEFAULT_SETTINGS: SystemSettings = {
   student_qr_ttl_seconds: 300,
   min_minutes_before_time_out: 1,
   notify_on_activity_change: true,
+  email_verification_enabled: false,
+  email_notifications_enabled: false,
+  default_time_in_start: "",
+  default_time_in_end: "",
+  default_time_out_start: "",
+  default_time_out_end: "",
 };
 
 let cached: SystemSettings = { ...DEFAULT_SETTINGS };

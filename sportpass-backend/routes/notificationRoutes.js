@@ -1,6 +1,31 @@
 const express = require("express");
 const db = require("../db");
 const { requireAdmin, selfOrAdmin } = require("../middleware/auth");
+const settings = require("../lib/settings");
+const mailer = require("../lib/mailer");
+
+// Emails a notification to every student, 50 addresses per email (BCC, so
+// students don't see each other's addresses). Runs after the response.
+function emailStudents(title, message) {
+  db.query(
+    "SELECT u.email FROM users u JOIN students s ON s.user_id = u.user_id WHERE u.role = 'student'",
+    async (err, rows) => {
+      if (err) return console.log("Notification email skipped:", err.message);
+      const emails = (rows || []).map((r) => r.email).filter(Boolean);
+      for (let i = 0; i < emails.length; i += 50) {
+        try {
+          await mailer.sendMail({
+            bcc: emails.slice(i, i + 50),
+            subject: `SPORTPASS: ${title}`,
+            text: `${message}\n\nOpen SPORTPASS to see all notifications: https://sportpass.duckdns.org:9182`,
+          });
+        } catch (mErr) {
+          console.log("Notification email failed:", mErr.message);
+        }
+      }
+    }
+  );
+}
 
 const router = express.Router();
 
@@ -75,7 +100,21 @@ router.post("/", requireAdmin, (req, res) => {
         return res.status(500).json({ message: "Failed to send notification" });
       }
 
-      res.json({ message: "Notification sent successfully" });
+      const role = roles.includes(recipient_role) ? recipient_role : "all";
+      const wantsEmail =
+        req.body.send_email === true &&
+        role !== "admin" &&
+        Boolean(settings.get("email_notifications_enabled")) &&
+        mailer.isConfigured();
+
+      if (wantsEmail) emailStudents(title, message);
+
+      res.json({
+        message: wantsEmail
+          ? "Notification sent. It is also being emailed to the students."
+          : "Notification sent successfully",
+        emailed: wantsEmail,
+      });
     }
   );
 });

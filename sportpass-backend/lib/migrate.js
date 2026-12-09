@@ -164,6 +164,31 @@ const STEPS = [
             ) ENGINE=InnoDB`,
   },
   {
+    name: "scanning windows on sportfest_days",
+    check: `SELECT COUNT(*) AS n FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sportfest_days' AND COLUMN_NAME = 'time_in_start'`,
+    apply: `ALTER TABLE sportfest_days
+              ADD COLUMN time_in_start TIME NULL,
+              ADD COLUMN time_in_end TIME NULL,
+              ADD COLUMN time_out_start TIME NULL,
+              ADD COLUMN time_out_end TIME NULL`,
+  },
+  {
+    name: "email verification columns on users",
+    check: `SELECT COUNT(*) AS n FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'email_verified'`,
+    apply: `ALTER TABLE users
+              ADD COLUMN email_verified TINYINT(1) NOT NULL DEFAULT 0,
+              ADD COLUMN verify_required TINYINT(1) NOT NULL DEFAULT 0,
+              ADD COLUMN verify_code_hash VARCHAR(100) NULL,
+              ADD COLUMN verify_expires DATETIME NULL,
+              ADD COLUMN verify_attempts TINYINT NOT NULL DEFAULT 0,
+              ADD COLUMN verify_sent_at DATETIME NULL`,
+    // Administrators don't need to verify. Existing students stay able to
+    // log in (verify_required = 0) and can verify from My Profile.
+    after: [`UPDATE users SET email_verified = 1 WHERE role = 'admin'`],
+  },
+  {
     name: "BSIT as every student's course",
     check: `SELECT COUNT(*) = 0 AS n FROM students WHERE course IS NULL OR course <> 'BSIT'`,
     apply: `UPDATE students SET course = 'BSIT' WHERE course IS NULL OR course <> 'BSIT'`,

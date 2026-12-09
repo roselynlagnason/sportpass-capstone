@@ -14,7 +14,7 @@ export type Screen =
   | "login" | "register"
   | "admin-dashboard" | "student-dashboard"
   | "students" | "activities"
-  | "attendance" | "fines" | "rankings" | "reports" | "settings"
+  | "attendance" | "fines" | "rankings" | "reports" | "settings" | "officers"
   | "qr-code" | "attendance-history" | "passport" | "my-fines"
   | "notifications" | "profile" | "activity-scanner" | "performance" | "sportfest-days" | "calendar";
 
@@ -31,6 +31,7 @@ interface LoggedUser {
   user_id: number;
   email: string;
   role: string;
+  is_head_admin?: boolean;
   first_name?: string;
   last_name?: string;
   full_name?: string;
@@ -49,6 +50,7 @@ const navItems: NavItem[] = [
   { icon: <Trophy size={18} />, label: "Rankings & Rewards", screen: "rankings", roles: ["admin"] },
   { icon: <Bell size={18} />, label: "Notifications", screen: "notifications", roles: ["admin"] },
   { icon: <FileText size={18} />, label: "Reports", screen: "reports", roles: ["admin"] },
+  { icon: <Shield size={18} />, label: "Officers", screen: "officers", roles: ["admin"] },
   { icon: <Settings size={18} />, label: "Settings", screen: "settings", roles: ["admin"] },
 
   { icon: <LayoutDashboard size={18} />, label: "Dashboard", screen: "student-dashboard", roles: ["student"] },
@@ -79,8 +81,14 @@ export function Layout({ currentScreen, setScreen, role, onLogout, children }: L
   const mainRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    const savedUser = localStorage.getItem("user");
-    if (savedUser) setUser(JSON.parse(savedUser));
+    const load = () => {
+      const savedUser = localStorage.getItem("user");
+      if (savedUser) setUser(JSON.parse(savedUser));
+    };
+    load();
+    // Refresh the name and photo in the sidebar after a profile edit.
+    window.addEventListener("sportpass-user-changed", load);
+    return () => window.removeEventListener("sportpass-user-changed", load);
   }, []);
 
   // Send scans saved offline as soon as there's a connection.
@@ -114,7 +122,10 @@ export function Layout({ currentScreen, setScreen, role, onLogout, children }: L
     };
   }, [role, user?.student_id, currentScreen, bellTick]);
 
-  const filteredNav = navItems.filter(item => item.roles.includes(role));
+  // Only the head administrator manages officer accounts.
+  const filteredNav = navItems.filter(
+    item => item.roles.includes(role) && (item.screen !== "officers" || user?.is_head_admin)
+  );
 
   const fullName =
     user?.full_name ||

@@ -15,7 +15,7 @@ import {
   type SportfestDay,
 } from "../lib/sportfestDays";
 import { getSettings } from "../lib/settings";
-import { alertDialog } from "../lib/dialog";
+import { alertDialog, confirmDialog } from "../lib/dialog";
 import { FinePaymentModal, type FineForPayment } from "./FinePaymentModal";
 
 interface Props {
@@ -55,6 +55,9 @@ interface AttendanceRecord {
   balance: number;
   payment_note: string | null; // latest note on a payment
   payment_status: "paid" | "partial" | "unpaid" | "none";
+  // Why there is no fine: the day hasn't happened yet, or the student
+  // registered after the day (absence only counts for existing accounts).
+  no_fine_reason: "upcoming" | "registered_after" | null;
 }
 
 const money = (n: number) => `₱${Number(n || 0).toLocaleString("en-PH", { maximumFractionDigits: 2 })}`;
@@ -87,6 +90,48 @@ function formatTime(time: string | null) {
   });
 }
 
+type RowState = "unpaid" | "partial" | "pending" | "paid" | "nofine";
+
+// One plain status per row, used for the Status column, the filter and the order.
+function rowState(r: AttendanceRecord): RowState {
+  if (Number(r.fine) <= 0) return "nofine";
+  if (!r.fine_final) return "pending";
+  if (r.payment_status === "paid") return "paid";
+  if (r.payment_status === "partial") return "partial";
+  return "unpaid";
+}
+
+// Students who still owe come first.
+const STATE_ORDER: Record<RowState, number> = { unpaid: 0, partial: 1, pending: 2, paid: 3, nofine: 4 };
+
+const STATE_LOOK: Record<RowState, { label: string; bg: string; fg: string }> = {
+  unpaid: { label: "Unpaid", bg: "#EF444420", fg: "#DC2626" },
+  partial: { label: "Partly paid", bg: "#3B82F620", fg: "#2563EB" },
+  pending: { label: "Pending", bg: "#F59E0B20", fg: "#B45309" },
+  paid: { label: "Paid", bg: "#10B98120", fg: "#059669" },
+  nofine: { label: "No fine", bg: "var(--muted)", fg: "var(--muted-foreground)" },
+};
+
+function noFineReason(r: AttendanceRecord) {
+  if (r.no_fine_reason === "upcoming") return "This day hasn't happened yet";
+  if (r.no_fine_reason === "registered_after") return "Registered after this day";
+  if (r.attendance_status === "complete") return "Complete attendance";
+  return "";
+}
+
+function attendanceLabel(r: AttendanceRecord) {
+  switch (r.attendance_status) {
+    case "complete":
+      return { label: "Complete", color: "#059669" };
+    case "no-time-out":
+      return { label: "No time-out", color: "#D97706" };
+    case "absent":
+      return { label: "Absent", color: "#DC2626" };
+    default:
+      return { label: "No time-in", color: "#D97706" };
+  }
+}
+
 export function FineMonitoring({ setScreen }: Props) {
   // Fines are per sportfest day (chosen on the Sportfest Days page).
   const [days, setDays] = useState<SportfestDay[]>([]);
@@ -99,6 +144,7 @@ export function FineMonitoring({ setScreen }: Props) {
   const [search, setSearch] = useState("");
   const [yearFilter, setYearFilter] = useState("all");
   const [genderFilter, setGenderFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
 
   const [loading, setLoading] = useState(true);
   const [loadingAttendance, setLoadingAttendance] = useState(false);
@@ -189,6 +235,8 @@ export function FineMonitoring({ setScreen }: Props) {
 
           payment_note: record.payment_note || null,
 
+          no_fine_reason: record.no_fine_reason || null,
+
           payment_status:
             Number(record.fine || 0) <= 0
               ? "none"
@@ -268,12 +316,52 @@ export function FineMonitoring({ setScreen }: Props) {
       genderFilter === "all" ||
       record.gender === genderFilter;
 
+    const state = rowState(record);
+    const matchesStatus =
+      statusFilter === "all" ||
+      (statusFilter === "unpaid" && (state === "unpaid" || state === "partial")) ||
+      statusFilter === state;
+
     return (
       matchesSearch &&
       matchesYear &&
-      matchesGender
+      matchesGender &&
+      matchesStatus
     );
-  });
+  }).sort((a, b) => STATE_ORDER[rowState(a)] - STATE_ORDER[rowState(b)]);
+
+  // Pay the whole balance in one step (the full payment is recorded as a
+  // normal payment, so it shows in the history like any other).
+  const markAsPaid = async (record: AttendanceRecord) => {
+    const name = `${record.first_name} ${record.last_name}`.trim();
+    const ok = await confirmDialog({
+      title: "Mark as paid?",
+      message: `Record a full payment of ${money(record.balance)} for ${name}. This settles the fine for this sportfest day.`,
+      confirmText: "Mark as Paid",
+      tone: "success",
+    });
+    if (!ok) return;
+    try {
+      const res = await apiFetch("/api/fines/payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          student_id: record.student_id,
+          day_id: selectedDay,
+          amount: record.balance,
+          note: "Paid in full",
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alertDialog(data.message || "Could not record the payment.", { tone: "error" });
+        return;
+      }
+      if (selectedDay !== null) fetchAttendance(selectedDay);
+    } catch {
+      alertDialog("Cannot connect to server.", { tone: "error" });
+    }
+  };
 
   /*
    * ---------------------------------------------------------
@@ -613,6 +701,24 @@ export function FineMonitoring({ setScreen }: Props) {
           </option>
         </select>
 
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          aria-label="Filter by payment status"
+          className="px-4 py-2.5 rounded-xl border text-sm outline-none"
+          style={{
+            background: "var(--card)",
+            borderColor: "var(--border)",
+            color: "var(--foreground)",
+          }}
+        >
+          <option value="all">All Statuses</option>
+          <option value="unpaid">Unpaid / Partly paid</option>
+          <option value="paid">Paid</option>
+          <option value="pending">Pending (day open)</option>
+          <option value="nofine">No fine</option>
+        </select>
+
       </div>
 
       {/* =====================================================
@@ -629,7 +735,7 @@ export function FineMonitoring({ setScreen }: Props) {
 
         <div className="overflow-x-auto">
 
-          <table className="w-full min-w-[980px]">
+          <table className="w-full min-w-[820px]">
 
             <thead>
 
@@ -641,19 +747,7 @@ export function FineMonitoring({ setScreen }: Props) {
                 }}
               >
 
-                {[
-                  "Student",
-                  "ID / Year Level",
-                  "Time In",
-                  "Time Out",
-                  "Status",
-                  "Fine",
-                  "Paid",
-                  "Balance",
-                  "Payment Status",
-                  "Notes",
-                  "Action",
-                ].map((heading) => (
+                {["Student", "Attendance", "Fine", "Balance", "Status", "Action"].map((heading) => (
                   <th
                     key={heading}
                     className="text-left px-5 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wide whitespace-nowrap"
@@ -676,10 +770,7 @@ export function FineMonitoring({ setScreen }: Props) {
               {loadingAttendance ? (
 
                 <tr>
-                  <td
-                    colSpan={11}
-                    className="px-5 py-10 text-center text-sm text-muted-foreground"
-                  >
+                  <td colSpan={6} className="px-5 py-10 text-center text-sm text-muted-foreground">
                     Loading attendance records...
                   </td>
                 </tr>
@@ -687,293 +778,111 @@ export function FineMonitoring({ setScreen }: Props) {
               ) : filtered.length === 0 ? (
 
                 <tr>
-                  <td
-                    colSpan={11}
-                    className="px-5 py-10 text-center text-sm text-muted-foreground"
-                  >
-                    No attendance records found.
+                  <td colSpan={6} className="px-5 py-10 text-center text-sm text-muted-foreground">
+                    No students match these filters.
                   </td>
                 </tr>
 
               ) : (
 
                 filtered.map((record, index) => {
-
-                  const fullName =
-                    `${record.first_name} ${record.last_name}`.trim();
-
-                  const initials =
-                    `${record.first_name?.[0] || ""}${record.last_name?.[0] || ""}`
-                      .toUpperCase();
-
-                  const statusInfo = {
-                    label:
-                      record.attendance_status ===
-                      "complete"
-                        ? "Complete"
-                        : record.attendance_status ===
-                          "no-time-out"
-                        ? "No Time-Out"
-                        : record.attendance_status ===
-                          "absent"
-                        ? "Absent"
-                        : "Incomplete",
-
-                    color:
-                      record.attendance_status ===
-                      "complete"
-                        ? "#10B981"
-                        : record.attendance_status ===
-                          "no-time-out"
-                        ? "#F59E0B"
-                        : record.attendance_status ===
-                          "absent"
-                        ? "#EF4444"
-                        : "#6B7280",
-                  };
+                  const fullName = `${record.first_name} ${record.last_name}`.trim();
+                  const initials = `${record.first_name?.[0] || ""}${record.last_name?.[0] || ""}`.toUpperCase();
+                  const att = attendanceLabel(record);
+                  const state = rowState(record);
+                  const look = STATE_LOOK[state];
+                  const reason = state === "nofine" ? noFineReason(record) : "";
+                  const times = [
+                    record.time_in ? `In ${formatTime(record.time_in)}` : "",
+                    record.time_out ? `Out ${formatTime(record.time_out)}` : "",
+                  ].filter(Boolean).join(" · ");
 
                   return (
-                    <tr
-                      key={record.student_id}
-                      className="hover:bg-muted/30 transition-colors"
-                    >
+                    <tr key={record.student_id} className="hover:bg-muted/30 transition-colors">
 
-                      {/* STUDENT */}
-
+                      {/* STUDENT: name, ID and year level together */}
                       <td className="px-5 py-3.5">
-
-                        <div className="flex items-center gap-2">
-
+                        <div className="flex items-center gap-2.5">
                           <div
                             className="w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-bold flex-shrink-0"
-                            style={{
-                              background: `hsl(${
-                                index * 36
-                              }, 60%, 50%)`,
-                            }}
+                            style={{ background: `hsl(${index * 36}, 60%, 50%)` }}
                           >
                             {initials}
                           </div>
-
-                          <span className="text-sm font-semibold text-foreground whitespace-nowrap">
-                            {fullName}
-                          </span>
-
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-foreground whitespace-nowrap">{fullName}</p>
+                            <p className="text-xs text-muted-foreground whitespace-nowrap">
+                              {record.student_id} · {record.year_level || "No year level"}
+                            </p>
+                          </div>
                         </div>
-
                       </td>
 
-                      {/* ID / YEAR */}
-
+                      {/* ATTENDANCE: one word, with the scan times under it */}
                       <td className="px-5 py-3.5">
-
-                        <p className="text-xs text-muted-foreground">
-                          {record.student_id}
+                        <p className="text-sm font-semibold whitespace-nowrap" style={{ color: att.color }}>
+                          {att.label}
                         </p>
-
-                        <span
-                          className="text-xs px-1.5 py-0.5 rounded font-semibold"
-                          style={{
-                            background: "#2563EB15",
-                            color: "var(--primary)",
-                          }}
-                        >
-                          {record.year_level} -{" "}
-                          {record.section}
-                        </span>
-
-                      </td>
-
-                      {/* TIME IN */}
-
-                      <td className="px-5 py-3.5">
-
-                        {record.time_in ? (
-
-                          <span
-                            className="flex items-center gap-1 text-sm font-semibold"
-                            style={{
-                              color: "#10B981",
-                            }}
-                          >
-                            <CheckCircle size={13} />
-
-                            {formatTime(
-                              record.time_in
-                            )}
-                          </span>
-
-                        ) : (
-
-                          <span
-                            className="flex items-center gap-1 text-xs font-semibold"
-                            style={{
-                              color: "#EF4444",
-                            }}
-                          >
-                            <XCircle size={13} />
-
-                            Missing
-                          </span>
-
-                        )}
-
-                      </td>
-
-                      {/* TIME OUT */}
-
-                      <td className="px-5 py-3.5">
-
-                        {record.time_out ? (
-
-                          <span
-                            className="flex items-center gap-1 text-sm font-semibold"
-                            style={{
-                              color: "#10B981",
-                            }}
-                          >
-                            <CheckCircle size={13} />
-
-                            {formatTime(
-                              record.time_out
-                            )}
-                          </span>
-
-                        ) : (
-
-                          <span
-                            className="flex items-center gap-1 text-xs font-semibold"
-                            style={{
-                              color: "#EF4444",
-                            }}
-                          >
-                            <XCircle size={13} />
-
-                            Missing
-                          </span>
-
-                        )}
-
-                      </td>
-
-                      {/* STATUS */}
-
-                      <td className="px-5 py-3.5">
-
-                        <span
-                          className="text-xs px-2.5 py-1 rounded-full font-semibold"
-                          style={{
-                            background:
-                              statusInfo.color +
-                              "20",
-                            color:
-                              statusInfo.color,
-                          }}
-                        >
-                          {statusInfo.label}
-                        </span>
-
+                        {times && <p className="text-xs text-muted-foreground whitespace-nowrap">{times}</p>}
                       </td>
 
                       {/* FINE */}
+                      <td className="px-5 py-3.5 text-sm font-bold whitespace-nowrap" style={{ color: Number(record.fine) > 0 ? "var(--foreground)" : "var(--muted-foreground)" }}>
+                        {Number(record.fine) > 0 ? money(record.fine) : "–"}
+                      </td>
 
+                      {/* BALANCE: what is still owed */}
+                      <td className="px-5 py-3.5 text-sm font-bold whitespace-nowrap" style={{ color: state === "unpaid" || state === "partial" ? "#DC2626" : "var(--muted-foreground)" }}>
+                        {state === "unpaid" || state === "partial" ? money(record.balance) : state === "paid" ? money(0) : "–"}
+                      </td>
+
+                      {/* STATUS */}
                       <td className="px-5 py-3.5">
-
-                        {Number(record.fine) > 0 ? (
-
-                          <span
-                            className="text-sm font-bold"
-                            style={{
-                              color: record.fine_final ? "#EF4444" : "#D97706",
-                            }}
-                          >
-                            ₱{Number(record.fine)}
-                          </span>
-
-                        ) : (
-
-                          <span className="text-xs text-green-600 font-semibold">
-                            None
-                          </span>
-
+                        <span
+                          className="text-xs px-2.5 py-1 rounded-full font-semibold whitespace-nowrap"
+                          style={{ background: look.bg, color: look.fg }}
+                        >
+                          {look.label}
+                        </span>
+                        {state === "partial" && (
+                          <p className="text-xs text-muted-foreground mt-1 whitespace-nowrap">{money(record.amount_paid)} paid</p>
                         )}
-
-                      </td>
-
-                      {/* PAID */}
-
-                      <td className="px-5 py-3.5 text-sm font-semibold whitespace-nowrap" style={{ color: record.amount_paid > 0 ? "#10B981" : "var(--muted-foreground)" }}>
-                        {Number(record.fine) > 0 && record.fine_final ? money(record.amount_paid) : "–"}
-                      </td>
-
-                      {/* BALANCE */}
-
-                      <td className="px-5 py-3.5 text-sm font-bold whitespace-nowrap" style={{ color: record.balance > 0 ? "#EF4444" : "#10B981" }}>
-                        {Number(record.fine) > 0 && record.fine_final ? money(record.balance) : "–"}
-                      </td>
-
-                      {/* PAYMENT STATUS */}
-
-                      <td className="px-5 py-3.5">
-                        {(() => {
-                          if (Number(record.fine) <= 0)
-                            return <span className="text-xs text-green-600 font-semibold">No Fine</span>;
-                          const look = !record.fine_final
-                            ? { label: "Pending", bg: "#F59E0B20", fg: "#B45309" }
-                            : record.payment_status === "paid"
-                            ? { label: "Paid", bg: "#10B98120", fg: "#10B981" }
-                            : record.payment_status === "partial"
-                            ? { label: "Partial", bg: "#3B82F620", fg: "#2563EB" }
-                            : { label: "Unpaid", bg: "#EF444420", fg: "#EF4444" };
-                          return (
-                            <span
-                              className="text-xs px-2.5 py-1 rounded-full font-semibold whitespace-nowrap"
-                              style={{ background: look.bg, color: look.fg }}
-                              title={!record.fine_final ? "Final when this sportfest day is closed or has passed" : undefined}
-                            >
-                              {look.label}
-                            </span>
-                          );
-                        })()}
-                      </td>
-
-                      {/* NOTES */}
-
-                      <td className="px-5 py-3.5 max-w-[200px]">
-                        {record.payment_note ? (
-                          <span className="text-xs text-muted-foreground line-clamp-2" title={record.payment_note}>
-                            {record.payment_note}
-                          </span>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">–</span>
+                        {state === "pending" && (
+                          <p className="text-xs text-muted-foreground mt-1 whitespace-nowrap">Final when the day closes</p>
                         )}
+                        {reason && <p className="text-xs text-muted-foreground mt-1 whitespace-nowrap">{reason}</p>}
                       </td>
 
                       {/* ACTION */}
-
                       <td className="px-5 py-3.5">
-                        {Number(record.fine) > 0 && !record.fine_final ? (
-                          <span className="text-xs text-muted-foreground">Collect after the day closes</span>
-                        ) : Number(record.fine) > 0 ? (
-                          record.payment_status === "paid" ? (
+                        {state === "unpaid" || state === "partial" ? (
+                          <div className="flex items-center gap-2">
                             <button
-                              onClick={() => openPayment(record)}
-                              className="text-xs font-semibold text-green-600 hover:underline"
-                            >
-                              Settled · View
-                            </button>
-                          ) : (
-                            <button
-                              onClick={() => openPayment(record)}
+                              onClick={() => markAsPaid(record)}
                               className="text-xs px-3 py-1.5 rounded-xl font-bold text-white hover:opacity-80 transition-all whitespace-nowrap"
                               style={{ background: "#10B981" }}
+                              title={`Pay the full balance of ${money(record.balance)}`}
                             >
-                              {record.payment_status === "partial" ? "Add Payment" : "Record Payment"}
+                              Mark as Paid
                             </button>
-                          )
-                        ) : (
-                          <span className="text-xs text-muted-foreground">No Action</span>
-                        )}
+                            <button
+                              onClick={() => openPayment(record)}
+                              className="text-xs px-3 py-1.5 rounded-xl font-semibold border hover:bg-muted transition-all whitespace-nowrap"
+                              style={{ borderColor: "var(--border)", color: "var(--foreground)" }}
+                              title="Record a partial payment"
+                            >
+                              Record Payment
+                            </button>
+                          </div>
+                        ) : state === "paid" ? (
+                          <button
+                            onClick={() => openPayment(record)}
+                            className="text-xs font-semibold hover:underline"
+                            style={{ color: "#059669" }}
+                          >
+                            View payments
+                          </button>
+                        ) : null}
                       </td>
 
                     </tr>

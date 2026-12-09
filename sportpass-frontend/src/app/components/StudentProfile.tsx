@@ -19,6 +19,8 @@ import {
 } from "recharts";
 import { apiFetch, API_BASE } from "../lib/api";
 import { ChangePassword } from "./ChangePassword";
+import { EditProfileButton } from "./EditProfile";
+import { VerifyEmailCard } from "./VerifyEmail";
 import { alertDialog } from "../lib/dialog";
 
 interface LoggedUser {
@@ -215,6 +217,8 @@ export function StudentProfile() {
         </p>
       </div>
 
+      <VerifyEmailCard />
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         <div
           className="rounded-2xl overflow-hidden border"
@@ -240,7 +244,7 @@ export function StudentProfile() {
             </h3>
 
             <p className="text-white/70 text-sm mt-0.5">
-              {user.year_level || "Year Level"} · Section {user.section || "N/A"}
+              {user.year_level || "Year Level"}
             </p>
 
             <div className="flex items-center justify-center gap-1 mt-2">
@@ -261,7 +265,6 @@ export function StudentProfile() {
                 value: user.department || "Computer Studies Department",
               },
               { label: "Year Level", value: user.year_level || "N/A" },
-              { label: "Section", value: user.section || "N/A" },
             ].map((f) => (
               <div key={f.label} className="flex justify-between items-center gap-3">
                 <span className="text-xs text-muted-foreground">{f.label}</span>
@@ -270,6 +273,20 @@ export function StudentProfile() {
                 </span>
               </div>
             ))}
+
+            <EditProfileButton
+              user={user}
+              onSaved={(changes) => {
+                const next = { ...user, ...changes };
+                setUser(next);
+                try {
+                  localStorage.setItem("user", JSON.stringify(next));
+                } catch {
+                  /* private mode */
+                }
+                window.dispatchEvent(new Event("sportpass-user-changed"));
+              }}
+            />
           </div>
         </div>
 
@@ -518,3 +535,4 @@ export function StudentProfile() {
     </div>
   );
 }
+

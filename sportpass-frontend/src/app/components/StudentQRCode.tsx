@@ -252,15 +252,6 @@ const generateQRToken = async (studentUser: LoggedUser) => {
 
               <div>
                 <p className="text-xs text-muted-foreground uppercase tracking-wide">
-                  Section
-                </p>
-                <p className="font-semibold text-foreground text-sm">
-                  {user?.section || "N/A"}
-                </p>
-              </div>
-
-              <div>
-                <p className="text-xs text-muted-foreground uppercase tracking-wide">
                   QR Code ID
                 </p>
                 <p

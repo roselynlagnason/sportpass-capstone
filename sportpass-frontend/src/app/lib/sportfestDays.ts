@@ -8,6 +8,11 @@ export type SportfestDay = {
   title: string | null;
   status: "open" | "closed";
   closes_at?: string | null; // "17:00": the day closes by itself at this time
+  // Scanning windows ("07:00"); all four or none.
+  time_in_start?: string | null;
+  time_in_end?: string | null;
+  time_out_start?: string | null;
+  time_out_end?: string | null;
   is_today: number | boolean;
   is_over: number | boolean;
   present: number;
@@ -67,6 +72,23 @@ export function closingPassed(day: SportfestDay) {
   const now = new Date();
   const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
   return hhmm >= day.closes_at.slice(0, 5);
+}
+
+// What attendance scanning does right now on a day with scanning windows.
+export function scanPhase(day: SportfestDay): { tone: "open" | "wait" | "closed"; text: string } | null {
+  if (!day.time_in_start || !day.time_in_end || !day.time_out_start || !day.time_out_end) return null;
+  const inWin = `${clockLabel(day.time_in_start)} – ${clockLabel(day.time_in_end)}`;
+  const outWin = `${clockLabel(day.time_out_start)} – ${clockLabel(day.time_out_end)}`;
+  const when = dayWhen(day);
+  if (when === "upcoming") return { tone: "wait", text: `Time-in ${inWin} · Time-out ${outWin}` };
+  if (when === "past" || day.status === "closed") return { tone: "closed", text: `This day is over. Time-in was ${inWin}, time-out ${outWin}.` };
+  const now = new Date();
+  const t = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  if (t < day.time_in_start) return { tone: "wait", text: `Time-in scanning opens at ${clockLabel(day.time_in_start)} (${inWin}).` };
+  if (t <= day.time_in_end) return { tone: "open", text: `Time-in is open until ${clockLabel(day.time_in_end)}. Scans now record time-in.` };
+  if (t < day.time_out_start) return { tone: "wait", text: `Time-in is closed. Time-out opens at ${clockLabel(day.time_out_start)} (${outWin}).` };
+  if (t <= day.time_out_end) return { tone: "open", text: `Time-out is open until ${clockLabel(day.time_out_end)}. Scans now record time-out.` };
+  return { tone: "closed", text: `Attendance closed at ${clockLabel(day.time_out_end)}.` };
 }
 
 // Same rule as the server: fines count once the day is closed, its closing

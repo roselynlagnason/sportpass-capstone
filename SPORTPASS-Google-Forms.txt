@@ -1,0 +1,236 @@
+/**
+ * SPORTPASS Pre-Test and Post-Test Questionnaire -> Google Forms
+ *
+ * HOW TO USE
+ * 1. Go to https://script.google.com and click "New project".
+ * 2. Delete everything in the editor and paste this whole file.
+ * 3. Click Save, choose the function "createBothForms" at the top, click Run.
+ * 4. Allow the permissions Google asks for (it needs to create forms and sheets in YOUR Drive).
+ * 5. Open "Execution log" at the bottom: it prints the links to both forms and their response sheets.
+ *
+ * It creates two separate forms (pre-test and post-test), each linked to its own Google Sheet.
+ */
+
+var SCALE = [
+  '5 - Strongly Agree',
+  '4 - Agree',
+  '3 - Neutral',
+  '2 - Disagree',
+  '1 - Strongly Disagree',
+  'N/A - Not applicable to my role',
+];
+
+// Statements are numbered 1-25 continuously (same numbers in both surveys).
+var CATEGORIES = [
+  {
+    title: 'A. ACTIVITY MANAGEMENT',
+    pre: 'Please rate the existing process of organizing and managing Computer Studies activities.',
+    post: 'Please rate your experience using SPORTPASS to organize and manage Computer Studies activities.',
+    items: [
+      'Activities and events are properly organized and managed.',
+      'Information about scheduled activities is easy to access.',
+      'Managing and updating activity information is convenient.',
+      'Participants can easily determine the activities they need to attend.',
+      'Monitoring the status of activities is manageable and convenient.',
+    ],
+  },
+  {
+    title: 'B. ATTENDANCE MANAGEMENT',
+    pre: 'Please rate the existing process of recording and monitoring student attendance.',
+    post: 'Please rate your experience using SPORTPASS to record and monitor student attendance.',
+    items: [
+      'Recording student attendance during activities is easy and convenient.',
+      'Attendance records can be accessed and reviewed easily.',
+      'Attendance information is properly organized and maintained.',
+      'The attendance process minimizes errors and duplicate records.',
+      'Monitoring student attendance and participation requires minimal effort.',
+    ],
+  },
+  {
+    title: 'C. STUDENT PERFORMANCE TRACKING',
+    pre: 'Please rate the existing process of monitoring student participation and performance in Computer Studies activities.',
+    post: 'Please rate your experience using SPORTPASS to monitor student participation and performance in Computer Studies activities.',
+    items: [
+      'Monitoring student participation in different activities is easy.',
+      'Student performance records are properly organized.',
+      'Tracking student points and accumulated scores is convenient.',
+      'Determining student rankings based on their participation and performance is easy.',
+      'Student participation and performance information is readily available when needed.',
+    ],
+  },
+  {
+    title: 'D. INFORMATION MANAGEMENT AND REPORTING',
+    pre: 'Please rate the existing process of managing, retrieving, and preparing student and activity information.',
+    post: 'Please rate your experience using SPORTPASS to manage, retrieve, and prepare student and activity information.',
+    items: [
+      'Student and activity information can be retrieved easily.',
+      'Generating or preparing reports about student participation is convenient.',
+      'The information provided in reports is clear and understandable.',
+      'Keeping student records updated is manageable.',
+      'Accessing accurate information for decision-making is convenient.',
+    ],
+  },
+  {
+    title: 'E. OVERALL EFFICIENCY AND EFFECTIVENESS',
+    pre: 'Please rate the overall efficiency and effectiveness of the existing process.',
+    post: 'Please rate the overall efficiency and effectiveness of SPORTPASS.',
+    // First statement differs between surveys; the rest are identical.
+    preFirst: 'Managing student activities through the existing process requires a reasonable amount of time and effort.',
+    postFirst: 'Managing student activities through SPORTPASS requires a reasonable amount of time and effort.',
+    items: [
+      null, // replaced by preFirst / postFirst
+      'Manual work and repetitive tasks are kept to a minimum.',
+      'Computer Studies activities are well organized.',
+      'Student participation and performance are monitored effectively.',
+      'Overall, Computer Studies activities are managed effectively.',
+    ],
+  },
+];
+
+var INTRO =
+  'Dear Respondent,\n\n' +
+  'We are Bachelor of Science in Information Technology students of Cristal e-College, Panglao, Bohol, ' +
+  'developing SPORTPASS, a web-based system for Computer Studies activity management, attendance, and ' +
+  'student performance tracking. Please answer honestly. Your responses will be kept confidential and used ' +
+  'only for this academic study.\n\n' +
+  'Research Title: SPORTPASS: A Web Application System with Student Performance Tracking and Activity ' +
+  'Management for Cristal e-College Computer Studies\n\n' +
+  'This pre-test and post-test uses the same questionnaire before and after respondents experience SPORTPASS. ' +
+  'The same 25 statements are used in both surveys; only the reference period differs.';
+
+function createBothForms() {
+  var pre = buildForm_('pre');
+  var post = buildForm_('post');
+  Logger.log('PRE-TEST form (share this):   ' + pre.form.getPublishedUrl());
+  Logger.log('PRE-TEST editor:              ' + pre.form.getEditUrl());
+  Logger.log('PRE-TEST responses sheet:     ' + pre.sheet.getUrl());
+  Logger.log('POST-TEST form (share this):  ' + post.form.getPublishedUrl());
+  Logger.log('POST-TEST editor:             ' + post.form.getEditUrl());
+  Logger.log('POST-TEST responses sheet:    ' + post.sheet.getUrl());
+}
+
+function buildForm_(kind) {
+  var isPre = kind === 'pre';
+  var title = isPre
+    ? 'SPORTPASS Survey 1: Pre-Test Evaluation (Before SPORTPASS)'
+    : 'SPORTPASS Survey 2: Post-Test Evaluation (After SPORTPASS)';
+
+  var form = FormApp.create(title);
+  form.setDescription(
+    INTRO +
+      '\n\n' +
+      (isPre
+        ? 'SURVEY 1: PRE-TEST. Answer based on your actual experience with the existing traditional or manual ' +
+          'process of managing Computer Studies activities, recording attendance, monitoring student participation ' +
+          'and performance, and preparing reports.'
+        : 'SURVEY 2: POST-TEST. Answer based on your actual experience after using and testing the SPORTPASS web application.') +
+      '\n\nPlease answer only the statements that are relevant to your assigned role and actual experience. ' +
+      'If a feature or task is not part of your role, select N/A.'
+  );
+  form.setCollectEmail(false);
+  form.setProgressBar(true);
+  form.setConfirmationMessage('Thank you for your participation!');
+
+  // PART I. RESPONDENT INFORMATION
+  form.addSectionHeaderItem().setTitle('PART I. RESPONDENT INFORMATION');
+  form
+    .addTextItem()
+    .setTitle('Respondent Code')
+    .setHelpText(
+      isPre
+        ? 'Use the code given by the researchers. Use the SAME code in the post-test so your answers can be matched.'
+        : 'Use the same respondent code you used in the pre-test.'
+    )
+    .setRequired(true);
+  form
+    .addMultipleChoiceItem()
+    .setTitle('Respondent Category')
+    .setChoiceValues(['Student', 'Faculty / Activity Coordinator', 'System Administrator'])
+    .setRequired(true);
+  form
+    .addMultipleChoiceItem()
+    .setTitle('Year Level (for students only)')
+    .setChoiceValues(['First Year', 'Second Year', 'Third Year', 'Fourth Year', 'Not Applicable'])
+    .setRequired(true);
+
+  // PART II. EVALUATION STATEMENTS - one page per category
+  var number = 1;
+  CATEGORIES.forEach(function (cat, index) {
+    var page = form.addPageBreakItem().setTitle(cat.title);
+    if (index === 0) {
+      page.setHelpText(
+        'PART II. EVALUATION STATEMENTS\n' +
+          'Rating scale: 5 - Strongly Agree, 4 - Agree, 3 - Neutral, 2 - Disagree, 1 - Strongly Disagree, ' +
+          'N/A - Not applicable to my role or no experience with this feature.\n\n' +
+          (isPre ? cat.pre : cat.post)
+      );
+    } else {
+      page.setHelpText(isPre ? cat.pre : cat.post);
+    }
+
+    var rows = cat.items.map(function (text, i) {
+      if (text === null) text = isPre ? cat.preFirst : cat.postFirst;
+      return number + i + '. ' + text;
+    });
+    number += cat.items.length;
+
+    form
+      .addGridItem()
+      .setTitle(cat.title)
+      .setRows(rows)
+      .setColumns(SCALE)
+      .setRequired(true);
+  });
+
+  // PART III. OPEN-ENDED QUESTIONS
+  form
+    .addPageBreakItem()
+    .setTitle('PART III. OPEN-ENDED QUESTIONS')
+    .setHelpText(
+      isPre
+        ? 'Please provide your answers based on your experience with the existing traditional or manual process.'
+        : 'Please provide your answers based on your actual experience using SPORTPASS.'
+    );
+  var openEnded = isPre
+    ? [
+        'What difficulties do you experience when managing or participating in Computer Studies activities?',
+        'Which part of the activity management and student performance tracking process needs the most improvement?',
+        'What suggestions can you provide to improve the existing process?',
+      ]
+    : [
+        'What difficulties did you encounter while using SPORTPASS?',
+        'Which part of SPORTPASS do you think needs the most improvement?',
+        'What suggestions can you provide to improve SPORTPASS?',
+      ];
+  openEnded.forEach(function (q) {
+    form.addParagraphTextItem().setTitle(q);
+  });
+
+  // PART IV. SYSTEM-SPECIFIC EVALUATION (post-test only)
+  if (!isPre) {
+    form.addPageBreakItem().setTitle('PART IV. SYSTEM-SPECIFIC EVALUATION');
+    [
+      'Which SPORTPASS feature did you find most useful?',
+      'How did SPORTPASS help you perform your responsibilities or participate in Computer Studies activities?',
+      'What additional features or improvements would you recommend for SPORTPASS?',
+    ].forEach(function (q) {
+      form.addParagraphTextItem().setTitle(q);
+    });
+  }
+
+  // Confidentiality note at the end
+  form
+    .addSectionHeaderItem()
+    .setTitle('Respondent Confidentiality')
+    .setHelpText(
+      'All information and responses collected through this questionnaire will be used solely for academic ' +
+        'research and the evaluation of the SPORTPASS capstone project. Respondents\' identities and individual ' +
+        'responses will be treated confidentially.'
+    );
+
+  // Responses go to a Google Sheet for computing the means.
+  var sheet = SpreadsheetApp.create(title + ' (Responses)');
+  form.setDestination(FormApp.DestinationType.SPREADSHEET, sheet.getId());
+
+  return { form: form, sheet: sheet };
+}

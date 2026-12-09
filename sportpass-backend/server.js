@@ -16,7 +16,7 @@ if (!process.env.JWT_SECRET) {
 
 const express = require("express");
 const cors = require("cors");
-const { requireAuth } = require("./middleware/auth");
+const { requireAuth, requireAdmin } = require("./middleware/auth");
 
 const authRoutes = require("./routes/authRoutes");
 const activityRoutes = require("./routes/activityRoutes");
@@ -30,6 +30,8 @@ const notificationRoutes = require("./routes/notificationRoutes");
 const adminDashboardRoutes = require("./routes/adminDashboardRoutes");
 const studentDashboardRoutes = require("./routes/studentDashboardRoutes");
 const settingsRoutes = require("./routes/settingsRoutes");
+const officerRoutes = require("./routes/officerRoutes");
+const yearLevelRoutes = require("./routes/yearLevelRoutes");
 const db = require("./db");
 const settings = require("./lib/settings");
 const migrate = require("./lib/migrate");
@@ -82,6 +84,8 @@ app.use("/api/notifications", requireAuth, notificationRoutes);
 app.use("/api/admin/dashboard", requireAuth, adminDashboardRoutes);
 app.use("/api/student/dashboard", requireAuth, studentDashboardRoutes);
 app.use("/api/settings", requireAuth, settingsRoutes);
+app.use("/api/officers", requireAuth, requireAdmin, officerRoutes);
+app.use("/api/year-levels", requireAuth, requireAdmin, yearLevelRoutes);
 
 
 app.get("/", (req, res) => {

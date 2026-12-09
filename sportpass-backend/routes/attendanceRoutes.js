@@ -31,6 +31,20 @@ function readClosingTime(v) {
   if (!m) return { error: "Enter the closing time as HH:MM, e.g. 17:00." };
   return { value: `${m[1]}:${m[2]}:${m[3] || "00"}` };
 }
+// The four scanning-window times from a request body. Missing keys are
+// left out (skip), "" or null clears a time. { values } or { error }.
+const WINDOW_KEYS = ["time_in_start", "time_in_end", "time_out_start", "time_out_end"];
+function readWindows(body) {
+  const values = {};
+  for (const k of WINDOW_KEYS) {
+    if (body[k] === undefined) continue;
+    const r = readClosingTime(body[k]);
+    if (r.error) return { error: "Enter the scanning times as HH:MM, e.g. 07:30." };
+    values[k] = r.value;
+  }
+  return { values };
+}
+
 const formatClock = (t) => {
   const [h, m] = String(t).split(":").map(Number);
   return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
@@ -50,6 +64,10 @@ router.get("/days", (req, res) => {
       sd.title,
       sd.status,
       DATE_FORMAT(sd.closes_at, '%H:%i') AS closes_at,
+      DATE_FORMAT(sd.time_in_start, '%H:%i') AS time_in_start,
+      DATE_FORMAT(sd.time_in_end, '%H:%i') AS time_in_end,
+      DATE_FORMAT(sd.time_out_start, '%H:%i') AS time_out_start,
+      DATE_FORMAT(sd.time_out_end, '%H:%i') AS time_out_end,
       sd.sportfest_date = CURDATE() AS is_today,
       ${DAY_IS_OVER} AS is_over,
       (SELECT COUNT(*) FROM daily_attendance d
@@ -84,6 +102,24 @@ router.post("/days", requireAdmin, (req, res) => {
     return res.status(400).json({ message: "The title is too long." });
   }
 
+  // Scanning windows: from the request, or the defaults in Settings.
+  const win = readWindows(req.body);
+  if (win.error) return res.status(400).json({ message: win.error });
+  const given = Object.keys(win.values).length > 0;
+  const w = given
+    ? win.values
+    : {
+        time_in_start: settings.get("default_time_in_start") || null,
+        time_in_end: settings.get("default_time_in_end") || null,
+        time_out_start: settings.get("default_time_out_start") || null,
+        time_out_end: settings.get("default_time_out_end") || null,
+      };
+  const winErr = settings.windowProblem(w.time_in_start, w.time_in_end, w.time_out_start, w.time_out_end);
+  if (winErr) return res.status(400).json({ message: `Scanning times: ${winErr}` });
+  const hasWindows = Boolean(w.time_in_start);
+  // With scanning windows the day closes when the time-out window ends.
+  const closesAt = hasWindows ? w.time_out_end : closing.value ?? null;
+
   // Only today or later: a past day would instantly mark every student
   // absent and fine them.
   db.query("SELECT ? < CURDATE() AS is_past", [sportfest_date], (pastErr, pastRows) => {
@@ -93,8 +129,19 @@ router.post("/days", requireAdmin, (req, res) => {
   }
 
   db.query(
-    "INSERT INTO sportfest_days (sportfest_date, title, closes_at, created_by) VALUES (?, ?, ?, ?)",
-    [sportfest_date, title ? String(title).trim() : null, closing.value ?? null, req.user.user_id],
+    `INSERT INTO sportfest_days
+       (sportfest_date, title, closes_at, time_in_start, time_in_end, time_out_start, time_out_end, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      sportfest_date,
+      title ? String(title).trim() : null,
+      closesAt,
+      hasWindows ? w.time_in_start : null,
+      hasWindows ? w.time_in_end : null,
+      hasWindows ? w.time_out_start : null,
+      hasWindows ? w.time_out_end : null,
+      req.user.user_id,
+    ],
     (err, result) => {
       if (err) {
         if (err.code === "ER_DUP_ENTRY") {
@@ -118,7 +165,11 @@ router.post("/days", requireAdmin, (req, res) => {
           [
             title ? `Sportfest day: ${String(title).trim()}` : "Sportfest day announced",
             `${label} is a sportfest day. Show your QR code to an officer for time-in when you arrive and time-out when you leave.` +
-              (closing.value ? ` Attendance closes at ${formatClock(closing.value)}.` : ""),
+              (hasWindows
+                ? ` Time-in: ${formatClock(w.time_in_start)} to ${formatClock(w.time_in_end)}. Time-out: ${formatClock(w.time_out_start)} to ${formatClock(w.time_out_end)}.`
+                : closesAt
+                ? ` Attendance closes at ${formatClock(closesAt)}.`
+                : ""),
             req.user.user_id,
           ],
           (nErr) => {
@@ -158,6 +209,26 @@ router.put("/days/:day_id", requireAdmin, (req, res) => {
   if (!closing.skip) {
     sets.push("closes_at = ?");
     params.push(closing.value);
+  }
+  const win = readWindows(req.body);
+  if (win.error) return res.status(400).json({ message: win.error });
+  const winKeys = Object.keys(win.values);
+  if (winKeys.length > 0) {
+    if (winKeys.length < 4) {
+      return res.status(400).json({ message: "Send all four scanning times together." });
+    }
+    const v = win.values;
+    const winErr = settings.windowProblem(v.time_in_start, v.time_in_end, v.time_out_start, v.time_out_end);
+    if (winErr) return res.status(400).json({ message: `Scanning times: ${winErr}` });
+    WINDOW_KEYS.forEach((k) => {
+      sets.push(`${k} = ?`);
+      params.push(v[k]);
+    });
+    // The day closes when the time-out window ends (or by hand when cleared).
+    if (closing.skip && v.time_out_end) {
+      sets.push("closes_at = ?");
+      params.push(v.time_out_end);
+    }
   }
   if (sets.length === 0) return res.status(400).json({ message: "Nothing to change." });
 
@@ -293,7 +364,13 @@ router.get("/day/:day_id", requireAdmin, (req, res) => {
           IF(DATE(u.created_at) <= sd.sportfest_date, ${finePerScan() * 2}, 0)
         ELSE ${attendanceFineAmount("d")}
       END AS fine,
-      ${DAY_IS_OVER} AS fine_final
+      ${DAY_IS_OVER} AS fine_final,
+      -- Why a student has no fine, so the page can say it plainly.
+      CASE
+        WHEN sd.sportfest_date > CURDATE() THEN 'upcoming'
+        WHEN d.attendance_id IS NULL AND DATE(u.created_at) > sd.sportfest_date THEN 'registered_after'
+        ELSE NULL
+      END AS no_fine_reason
     FROM students s
     JOIN users u ON s.user_id = u.user_id
     CROSS JOIN (SELECT * FROM sportfest_days WHERE day_id = ?) sd
@@ -342,12 +419,97 @@ router.post("/scan", requireAdmin, offlineScan("attendance"), (req, res) => {
   const student_id = decoded.student_id;
   const name = decoded.full_name || student_id;
 
+  // A day with scanning windows: the time of the scan decides what it
+  // records. Time-in only during the time-in window (late arrivals are
+  // refused and count as a missed time-in); time-out only during the
+  // time-out window, even for a student who has no time-in.
+  const scanWithWindows = (day) => {
+    const inWin = `${formatClock(day.ti_start)} to ${formatClock(day.ti_end)}`;
+    const outWin = `${formatClock(day.to_start)} to ${formatClock(day.to_end)}`;
+    db.query(
+      "SELECT attendance_id, time_in, time_out FROM daily_attendance WHERE student_id = ? AND day_id = ?",
+      [student_id, day_id],
+      (err, rows) => {
+        if (err) return res.status(500).json({ message: "Database error." });
+        const record = rows[0];
+
+        if (Number(day.in_time_in)) {
+          if (record) {
+            return res.status(400).json({
+              message: `${name} is already timed in. Time-out opens at ${formatClock(day.to_start)}.`,
+            });
+          }
+          return db.query(
+            "INSERT INTO daily_attendance (student_id, day_id, time_in) VALUES (?, ?, COALESCE(?, NOW()))",
+            [student_id, day_id, scanTime],
+            (insertErr) => {
+              if (insertErr) {
+                if (insertErr.code === "ER_DUP_ENTRY") {
+                  return res.status(400).json({ message: `${name} was just timed in.` });
+                }
+                return res.status(500).json({ message: "Failed to record time-in." });
+              }
+              res.json({ action: "time_in", message: "Time-in recorded successfully.", student_id, full_name: decoded.full_name });
+            }
+          );
+        }
+
+        if (Number(day.in_time_out)) {
+          if (record && record.time_out) {
+            return res.status(400).json({ message: `${name} already has a time-out for today.` });
+          }
+          if (record) {
+            return db.query(
+              "UPDATE daily_attendance SET time_out = COALESCE(?, NOW()) WHERE attendance_id = ?",
+              [scanTime, record.attendance_id],
+              (updateErr) => {
+                if (updateErr) return res.status(500).json({ message: "Failed to record time-out." });
+                res.json({ action: "time_out", message: "Time-out recorded successfully.", student_id, full_name: decoded.full_name });
+              }
+            );
+          }
+          return db.query(
+            "INSERT INTO daily_attendance (student_id, day_id, time_out) VALUES (?, ?, COALESCE(?, NOW()))",
+            [student_id, day_id, scanTime],
+            (insertErr) => {
+              if (insertErr) return res.status(500).json({ message: "Failed to record time-out." });
+              res.json({
+                action: "time_out",
+                message: "Time-out recorded. This student has no time-in today, so the missed time-in still counts.",
+                student_id,
+                full_name: decoded.full_name,
+              });
+            }
+          );
+        }
+
+        if (Number(day.after_closing)) {
+          return res.status(400).json({ message: `Attendance for this day closed at ${formatClock(day.closes_at)}.` });
+        }
+        if (Number(day.before_time_in)) {
+          return res.status(400).json({ message: `Time-in scanning opens at ${formatClock(day.ti_start)} (${inWin}).` });
+        }
+        return res.status(400).json({
+          message: record
+            ? `Time-in is closed. Time-out scanning is ${outWin}.`
+            : `Time-in closed at ${formatClock(day.ti_end)}. Time-out scanning is ${outWin}.`,
+        });
+      }
+    );
+  };
+
   db.query(
     `SELECT sportfest_date = DATE(COALESCE(?, NOW())) AS is_today, status,
             closes_at IS NOT NULL AND TIME(COALESCE(?, NOW())) >= closes_at AS after_closing,
-            DATE_FORMAT(closes_at, '%H:%i') AS closes_at
+            DATE_FORMAT(closes_at, '%H:%i') AS closes_at,
+            time_in_start IS NOT NULL AS has_windows,
+            TIME(COALESCE(?, NOW())) BETWEEN time_in_start AND time_in_end AS in_time_in,
+            TIME(COALESCE(?, NOW())) BETWEEN time_out_start AND time_out_end AS in_time_out,
+            TIME(COALESCE(?, NOW())) < time_in_start AS before_time_in,
+            DATE_FORMAT(time_in_start, '%H:%i') AS ti_start, DATE_FORMAT(time_in_end, '%H:%i') AS ti_end,
+            DATE_FORMAT(time_out_start, '%H:%i') AS to_start, DATE_FORMAT(time_out_end, '%H:%i') AS to_end
      FROM sportfest_days WHERE day_id = ?`,
-    [scanTime, scanTime, day_id],
+    [scanTime, scanTime, scanTime, scanTime, scanTime, day_id],
     (dayErr, days) => {
       if (dayErr) return res.status(500).json({ message: "Database error." });
       if (days.length === 0) return res.status(404).json({ message: "Sportfest day not found." });
@@ -361,9 +523,11 @@ router.post("/scan", requireAdmin, offlineScan("attendance"), (req, res) => {
       if (days[0].status === "closed" && !scan.offline) {
         return res.status(400).json({ message: "This sportfest day is closed." });
       }
-      if (Number(days[0].after_closing)) {
+      const day = days[0];
+      if (Number(day.has_windows)) return scanWithWindows(day);
+      if (Number(day.after_closing)) {
         return res.status(400).json({
-          message: `Attendance for this day closed at ${formatClock(days[0].closes_at)}.`,
+          message: `Attendance for this day closed at ${formatClock(day.closes_at)}.`,
         });
       }
 

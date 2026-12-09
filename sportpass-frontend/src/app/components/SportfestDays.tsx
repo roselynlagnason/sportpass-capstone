@@ -11,6 +11,8 @@ import {
   type SportfestDay,
 } from "../lib/sportfestDays";
 import { alertDialog } from "../lib/dialog";
+import { ScanWindowsFields, EMPTY_WINDOWS, windowsBody, windowsSet, type ScanWindows } from "./ScanWindowsFields";
+import { getSettings } from "../lib/settings";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -42,6 +44,7 @@ export function SportfestDays({ setScreen }: { setScreen?: (screen: any) => void
   const [title, setTitle] = useState("");
   const [notify, setNotify] = useState(true);
   const [closesAt, setClosesAt] = useState("17:00");
+  const [windows, setWindows] = useState<ScanWindows>(EMPTY_WINDOWS);
   const [busy, setBusy] = useState(false);
   const [panelMessage, setPanelMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -77,6 +80,12 @@ export function SportfestDays({ setScreen }: { setScreen?: (screen: any) => void
       setSelectedId(existing.day_id);
       setTitle(existing.title || "");
       setClosesAt(existing.closes_at || "");
+      setWindows({
+        inStart: existing.time_in_start || "",
+        inEnd: existing.time_in_end || "",
+        outStart: existing.time_out_start || "",
+        outEnd: existing.time_out_end || "",
+      });
       return;
     }
     setSelectedId(null);
@@ -89,6 +98,14 @@ export function SportfestDays({ setScreen }: { setScreen?: (screen: any) => void
     setTitle("");
     setNotify(true);
     setClosesAt("17:00");
+    // New days start with the default scanning times from Settings.
+    const st = getSettings();
+    setWindows({
+      inStart: st.default_time_in_start || "",
+      inEnd: st.default_time_in_end || "",
+      outStart: st.default_time_out_start || "",
+      outEnd: st.default_time_out_end || "",
+    });
   };
 
   const call = async (path: string, init: RequestInit, okText: string) => {
@@ -119,7 +136,7 @@ export function SportfestDays({ setScreen }: { setScreen?: (screen: any) => void
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sportfest_date: adding, title: title.trim(), notify, closes_at: closesAt || null }),
+        body: JSON.stringify({ sportfest_date: adding, title: title.trim(), notify, closes_at: closesAt || null, ...windowsBody(windows) }),
       },
       notify ? "Sportfest day added. Students have been notified." : "Sportfest day added."
     );
@@ -143,6 +160,16 @@ export function SportfestDays({ setScreen }: { setScreen?: (screen: any) => void
       `/api/attendance/days/${selected.day_id}`,
       { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ closes_at: closesAt || null }) },
       closesAt ? `This day now closes automatically at ${clockLabel(closesAt)}.` : "Closing time removed. Close the day by hand."
+    );
+
+  const saveWindows = () =>
+    selected &&
+    call(
+      `/api/attendance/days/${selected.day_id}`,
+      { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(windowsBody(windows)) },
+      windowsSet(windows)
+        ? "Scanning times saved. The day closes when the time-out window ends."
+        : "Scanning times removed. Scans are accepted all day."
     );
 
   const setStatus = (status: "open" | "closed") =>
@@ -292,6 +319,15 @@ export function SportfestDays({ setScreen }: { setScreen?: (screen: any) => void
                 <label htmlFor="day-title" className="text-sm font-semibold text-foreground mb-1.5 block">Title (optional)</label>
                 <input id="day-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Opening Day, Basketball Finals" className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none" style={inputStyle} />
               </div>
+              <div className="rounded-xl p-3 space-y-2" style={{ background: "var(--muted)" }}>
+                <ScanWindowsFields value={windows} onChange={setWindows} idPrefix="add-win" />
+                <p className="text-xs text-muted-foreground">
+                  {windowsSet(windows)
+                    ? "Scans record time-in only during the time-in window and time-out only during the time-out window. Late arrivals can't time in."
+                    : "Leave empty to accept scans all day (first scan = time-in, second = time-out)."}
+                </p>
+              </div>
+              {!windowsSet(windows) && (
               <div>
                 <label htmlFor="day-closes" className="text-sm font-semibold text-foreground mb-1.5 block">Closing time</label>
                 <input id="day-closes" type="time" value={closesAt} onChange={(e) => setClosesAt(e.target.value)} className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none" style={inputStyle} />
@@ -301,6 +337,7 @@ export function SportfestDays({ setScreen }: { setScreen?: (screen: any) => void
                     : "No closing time: close the day by hand."}
                 </p>
               </div>
+              )}
               <label className="flex items-center gap-2 text-sm text-foreground">
                 <input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} />
                 Notify students about this day
@@ -339,6 +376,18 @@ export function SportfestDays({ setScreen }: { setScreen?: (screen: any) => void
                 <div className="flex gap-2">
                   <input id="day-title-edit" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Opening Day" className="flex-1 min-w-0 px-4 py-2.5 rounded-xl border text-sm outline-none" style={inputStyle} />
                   <button onClick={saveTitle} disabled={busy} className="px-3 rounded-xl border text-sm font-semibold" style={{ borderColor: "var(--border)" }}>Save</button>
+                </div>
+              </div>
+
+              <div className="rounded-xl p-3 space-y-2" style={{ background: "var(--muted)" }}>
+                <ScanWindowsFields value={windows} onChange={setWindows} idPrefix="edit-win" />
+                <div className="flex items-center gap-2">
+                  <p className="text-xs text-muted-foreground flex-1">
+                    {windowsSet(windows)
+                      ? "The day closes when the time-out window ends."
+                      : "Empty: scans are accepted all day."}
+                  </p>
+                  <button onClick={saveWindows} disabled={busy} className="px-3 py-1.5 rounded-xl border text-sm font-semibold" style={{ borderColor: "var(--border)", background: "var(--card)" }}>Save</button>
                 </div>
               </div>
 

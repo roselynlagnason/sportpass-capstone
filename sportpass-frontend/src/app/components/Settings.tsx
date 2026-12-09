@@ -9,9 +9,13 @@ import {
   CheckCircle,
   Trophy,
   QrCode,
+  GraduationCap,
+  Mail,
 } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { ChangePassword } from "./ChangePassword";
+import { YearPromotion } from "./YearPromotion";
+import { ScanWindowsFields } from "./ScanWindowsFields";
 import {
   DEFAULT_SETTINGS,
   applyPrimaryColor,
@@ -55,6 +59,14 @@ export function Settings() {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
   const [primaryColor, setPrimaryColor] = useState(getPrimaryColor());
+  // Only the head administrator sees the year level promotion.
+  const [isHeadAdmin] = useState(() => {
+    try {
+      return !!JSON.parse(localStorage.getItem("user") || "{}").is_head_admin;
+    } catch {
+      return false;
+    }
+  });
 
   useEffect(() => {
     (async () => {
@@ -227,6 +239,27 @@ export function Settings() {
             onChange={(v) => set("min_minutes_before_time_out", v)}
             suffix="min"
           />
+          <div className="rounded-xl p-4 space-y-2" style={{ background: "var(--muted)" }}>
+            <p className="text-sm font-semibold text-foreground">Default Scanning Times</p>
+            <p className="text-xs text-muted-foreground">
+              Filled in automatically when you add a new sportfest day (you can still change them per day). Leave all empty for no scanning windows.
+            </p>
+            <ScanWindowsFields
+              idPrefix="default-win"
+              value={{
+                inStart: form.default_time_in_start,
+                inEnd: form.default_time_in_end,
+                outStart: form.default_time_out_start,
+                outEnd: form.default_time_out_end,
+              }}
+              onChange={(w) => {
+                set("default_time_in_start", w.inStart);
+                set("default_time_in_end", w.inEnd);
+                set("default_time_out_start", w.outStart);
+                set("default_time_out_end", w.outEnd);
+              }}
+            />
+          </div>
         </div>
       </Section>
 
@@ -236,6 +269,15 @@ export function Settings() {
           desc="Automatically send a notification when an activity is created, updated or completed"
           value={form.notify_on_activity_change}
           onChange={(v) => set("notify_on_activity_change", v)}
+        />
+      </Section>
+
+      <Section title="Email" icon={<Mail size={16} />} color="#0EA5E9">
+        <EmailSettings
+          verification={form.email_verification_enabled}
+          notifications={form.email_notifications_enabled}
+          onVerification={(v) => set("email_verification_enabled", v)}
+          onNotifications={(v) => set("email_notifications_enabled", v)}
         />
       </Section>
 
@@ -325,6 +367,12 @@ export function Settings() {
         </div>
       </Section>
 
+      {isHeadAdmin && (
+        <Section title="Promote Year Levels" icon={<GraduationCap size={16} />} color="#2563EB">
+          <YearPromotion />
+        </Section>
+      )}
+
       <ChangePassword />
 
       <Section title="System Status" icon={<CheckCircle size={16} />} color="#10B981">
@@ -351,6 +399,101 @@ export function Settings() {
           ))}
         </div>
       </Section>
+    </div>
+  );
+}
+
+// Email switches, the sender status and a test email. The switches are saved
+// with the other settings (Save Changes).
+function EmailSettings({
+  verification,
+  notifications,
+  onVerification,
+  onNotifications,
+}: {
+  verification: boolean;
+  notifications: boolean;
+  onVerification: (v: boolean) => void;
+  onNotifications: (v: boolean) => void;
+}) {
+  const [configured, setConfigured] = useState<boolean | null>(null);
+  const [to, setTo] = useState("");
+  const [testMsg, setTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [testing, setTesting] = useState(false);
+
+  useEffect(() => {
+    apiFetch("/api/settings")
+      .then((r) => r.json())
+      .then((d) => setConfigured(Boolean(d.email_configured)))
+      .catch(() => setConfigured(false));
+  }, []);
+
+  const sendTest = async () => {
+    setTesting(true);
+    setTestMsg(null);
+    try {
+      const res = await apiFetch("/api/settings/test-email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ to: to.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      setTestMsg({ ok: res.ok, text: data.message || (res.ok ? "Sent." : "Could not send the test email.") });
+    } catch {
+      setTestMsg({ ok: false, text: "Cannot connect to server." });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      <p className="text-sm" style={{ color: configured ? "#059669" : "#B45309" }}>
+        {configured === null
+          ? "Checking the sender email…"
+          : configured
+          ? "Sender email is set up on the server."
+          : "Sender email is not set up on the server yet, so these switches have no effect."}
+      </p>
+
+      <SettingToggle
+        title="Email Verification for New Students"
+        desc="New students must enter a 6-digit code sent to their CEC email before their first login. Students who registered earlier can verify from My Profile."
+        value={verification}
+        onChange={onVerification}
+      />
+      <SettingToggle
+        title="Email Notifications"
+        desc="Officers can tick 'Also send to every student's email' when sending a notification."
+        value={notifications}
+        onChange={onNotifications}
+      />
+
+      <div className="flex flex-col sm:flex-row gap-2 pt-1">
+        <input
+          type="email"
+          value={to}
+          onChange={(e) => setTo(e.target.value)}
+          placeholder="Send a test email to…"
+          aria-label="Test email address"
+          className="flex-1 px-4 py-2.5 rounded-xl border text-sm outline-none"
+          style={{ background: "var(--input-background)", borderColor: "var(--border)", color: "var(--foreground)" }}
+        />
+        <button
+          type="button"
+          onClick={sendTest}
+          disabled={testing || !to.trim()}
+          className="px-4 py-2.5 rounded-xl border text-sm font-semibold disabled:opacity-50"
+          style={{ borderColor: "var(--border)", color: "var(--foreground)" }}
+        >
+          {testing ? "Sending…" : "Send Test Email"}
+        </button>
+      </div>
+      {testMsg && (
+        <p className="text-sm" style={{ color: testMsg.ok ? "#059669" : "#DC2626" }}>
+          {testMsg.text}
+        </p>
+      )}
     </div>
   );
 }

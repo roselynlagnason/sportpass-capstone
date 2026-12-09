@@ -37,6 +37,17 @@ function requireAuth(req, res, next) {
   }
 }
 
+// The head administrator is the only account that can manage officer
+// accounts (create, promote, remove). Set HEAD_ADMIN_EMAIL in .env to use
+// a different account; the default is the first admin made by the setup.
+const HEAD_ADMIN_EMAIL = String(process.env.HEAD_ADMIN_EMAIL || "admin@sportpass.local")
+  .trim()
+  .toLowerCase();
+
+function isHeadAdminEmail(email) {
+  return String(email || "").trim().toLowerCase() === HEAD_ADMIN_EMAIL;
+}
+
 function requireAdmin(req, res, next) {
   if (req.user?.role !== "admin") {
     return res.status(403).json({ message: "Only administrators can do this." });
@@ -72,4 +83,6 @@ module.exports = {
   requireAdmin,
   requireStudent,
   selfOrAdmin,
+  HEAD_ADMIN_EMAIL,
+  isHeadAdminEmail,
 };

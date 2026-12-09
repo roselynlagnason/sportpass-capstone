@@ -102,7 +102,7 @@ export function DigitalPassport() {
     renderPrintableReport(
       win,
       "Digital Sportfest Passport",
-      `${fullName} · ${user.student_id || ""}${user.year_level ? ` · ${user.year_level}` : ""}${user.section ? ` - ${user.section}` : ""}`,
+      `${fullName} · ${user.student_id || ""}${user.year_level ? ` · ${user.year_level}` : ""}`,
       [
         {
           heading: "Activities",
@@ -210,10 +210,10 @@ export function DigitalPassport() {
 
               <div>
                 <p className="text-white/40 text-xs uppercase tracking-wide">
-                  Year / Section
+                  Year Level
                 </p>
                 <p className="text-white text-sm font-semibold">
-                  {user.year_level || "N/A"} - {user.section || "N/A"}
+                  {user.year_level || "N/A"}
                 </p>
               </div>
             </div>

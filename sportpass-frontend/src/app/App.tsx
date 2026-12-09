@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Layout, type Screen, type Role } from "./components/Layout";
 import { LoginPage } from "./components/LoginPage";
+import { WelcomePage } from "./components/WelcomePage";
 import { RegisterPage } from "./components/RegisterPage";
 import { AdminDashboard } from "./components/AdminDashboard";
 import { StudentDashboard } from "./components/StudentDashboard";
@@ -15,6 +16,7 @@ import { Notifications } from "./components/Notifications";
 import { StudentProfile } from "./components/StudentProfile";
 import { Reports } from "./components/Reports";
 import { Settings } from "./components/Settings";
+import { Officers } from "./components/Officers";
 import { StudentQRCode } from "./components/StudentQRCode";
 import { AttendanceHistory } from "./components/AttendanceHistory";
 import { MyFines } from "./components/MyFines";
@@ -30,7 +32,7 @@ import { applyPrimaryColor, loadSettings } from "./lib/settings";
 const SCREENS: Record<Role, Screen[]> = {
   admin: [
     "admin-dashboard", "students", "activities", "sportfest-days", "attendance",
-    "fines", "performance", "rankings", "notifications", "reports", "settings",
+    "fines", "performance", "rankings", "notifications", "reports", "officers", "settings",
   ],
   student: [
     "student-dashboard", "qr-code", "calendar", "attendance-history", "activities", "activity-scanner",
@@ -48,6 +50,10 @@ function screenFromHash(r: Role): Screen {
 export default function App() {
   const [loggedIn, setLoggedIn] = useState(false);
   const [registering, setRegistering] = useState(false);
+  // The welcome picture shows once per browser visit, before the login page.
+  const [welcomed, setWelcomed] = useState(() => {
+    try { return sessionStorage.getItem("sp_welcomed") === "1"; } catch { return false; }
+  });
   const [role, setRole] = useState<Role>("student");
   const [screen, setScreenState] = useState<Screen>("student-dashboard");
 
@@ -115,6 +121,16 @@ export default function App() {
   };
 
   if (!loggedIn) {
+    if (!welcomed) {
+      return (
+        <WelcomePage
+          onGetStarted={() => {
+            try { sessionStorage.setItem("sp_welcomed", "1"); } catch { /* private mode */ }
+            setWelcomed(true);
+          }}
+        />
+      );
+    }
     if (registering) return <RegisterPage onBack={() => setRegistering(false)} />;
     return <LoginPage onLogin={handleLogin} onRegister={() => setRegistering(true)} />;
   }
@@ -131,6 +147,7 @@ export default function App() {
       case "rankings": return <Rankings />;
       case "reports": return <Reports />;
       case "settings": return <Settings />;
+      case "officers": return <Officers />;
 
       case "student-dashboard": return <StudentDashboard setScreen={setScreen} />;
       case "qr-code": return <StudentQRCode />;

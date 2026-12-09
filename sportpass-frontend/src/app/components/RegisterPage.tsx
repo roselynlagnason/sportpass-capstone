@@ -262,7 +262,6 @@ export function RegisterPage({ onBack }: RegisterPageProps) {
 
     if (which === 2) {
       if (!form.year) e.year = "Select your year level.";
-      if (!t(form.section)) e.section = "Enter your section.";
     }
 
     if (which === 3) {
@@ -337,7 +336,6 @@ export function RegisterPage({ onBack }: RegisterPageProps) {
       formData.append("password", form.password);
       formData.append("year_level", form.year);
       formData.append("gender", form.gender);
-      formData.append("section", form.section.trim().toUpperCase());
       formData.append("contact", form.contact.replace(/[\s-]/g, ""));
 
       if (profilePhoto) {
@@ -356,7 +354,11 @@ export function RegisterPage({ onBack }: RegisterPageProps) {
         return;
       }
 
-      alertDialog({ title: "Registration successful", message: "Your account is ready. You can now log in.", tone: "success" });
+      alertDialog(
+        data.verification_required
+          ? { title: "Check your email", message: data.message, tone: "success" }
+          : { title: "Registration successful", message: "Your account is ready. You can now log in.", tone: "success" }
+      );
       onBack();
     } catch (error) {
       alertDialog("Can't reach the server. Check your internet connection and try again.");
@@ -548,7 +550,7 @@ export function RegisterPage({ onBack }: RegisterPageProps) {
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
                 <div>
                   <RequiredLabel text="Year Level" />
                   <select
@@ -566,8 +568,6 @@ export function RegisterPage({ onBack }: RegisterPageProps) {
                   </select>
                   <FieldError text={errors.year} />
                 </div>
-
-                <InputField label="Section" value={form.section} placeholder="e.g. A" maxLength={10} error={errors.section} onChange={(v) => update("section", v)} />
               </div>
             </div>
           )}

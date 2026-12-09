@@ -160,7 +160,6 @@ const [loading, setLoading] = useState(true);
           { label: "First Name", value: (s) => s.first_name },
           { label: "Course", value: (s) => s.course },
           { label: "Year", value: (s) => s.year },
-          { label: "Section", value: (s) => s.section },
           { label: "Gender", value: (s) => s.gender },
           { label: "Email", value: (s) => s.email },
 { label: "Contact", value: (s) => s.contact },
@@ -377,7 +376,7 @@ photo: s.profile_photo,
                 {[
                   "Student",
                   "ID",
-                  "Year & Section",
+                  "Year Level",
                   "Email",
                   "Contact",
                   "Points",
@@ -445,7 +444,7 @@ style={{ background: avatarColor(s.id) }}
                     </td>
 
                     <td className="px-5 py-3.5 text-sm text-foreground whitespace-nowrap">
-                      {s.year} – Section {s.section}
+                      {s.year}
                     </td>
 
                     <td className="px-5 py-3.5 text-xs text-muted-foreground whitespace-nowrap">
@@ -561,7 +560,7 @@ aria-label={`Delete ${s.name}`}
           <div className="space-y-3">
             {[
               { label: "Course", value: selected.course || "BSIT" },
-              { label: "Year & Section", value: `${selected.year} – Section ${selected.section}` },
+              { label: "Year Level", value: selected.year },
               { label: "Email", value: selected.email },
               { label: "Contact", value: selected.contact },
               { label: "Department", value: selected.department },
@@ -608,7 +607,6 @@ aria-label={`Delete ${s.name}`}
                 { key: "last_name", label: "Last name" },
                 { key: "email", label: "Email" },
                 { key: "contact", label: "Contact number" },
-                { key: "section", label: "Section" },
               ].map((f) => (
                 <div key={f.key}>
                   <label htmlFor={`edit-${f.key}`} className="text-sm font-semibold text-foreground mb-1.5 block">{f.label}</label>

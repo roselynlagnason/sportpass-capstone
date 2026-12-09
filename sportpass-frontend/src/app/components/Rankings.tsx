@@ -361,7 +361,7 @@ export function Rankings({ role }: Props) {
                       {fullName(s)} {s.rank <= 3 && <span>{medal(s.rank)}</span>}
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      {s.student_id} · {s.year_level} - {s.section}
+                      {s.student_id} · {s.year_level}
                     </p>
                     <p className="text-xs text-muted-foreground mt-0.5">
                       Participation: {Number(s.participation_points)} ·

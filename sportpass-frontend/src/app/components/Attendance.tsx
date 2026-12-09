@@ -18,6 +18,7 @@ import { saveScan, shouldSave } from "../lib/offlineQueue";
 import { SportfestDayPicker } from "./SportfestDayPicker";
 import {
   dayCanScan,
+  scanPhase,
   dayLabel,
   dayLongLabel,
   defaultDay,
@@ -347,7 +348,6 @@ const totalOutstanding = totalIssued - totalPaid;
                       { label: "Last Name", value: (r) => r.last_name },
                       { label: "First Name", value: (r) => r.first_name },
                       { label: "Year", value: (r) => r.year_level },
-                      { label: "Section", value: (r) => r.section },
                       { label: "Time In", value: (r) => fmtTime(r.time_in) },
                       { label: "Time Out", value: (r) => fmtTime(r.time_out) },
                       { label: "Status", value: (r) => r.attendance_status },
@@ -377,6 +377,22 @@ const totalOutstanding = totalIssued - totalPaid;
         mode="attendance"
         onManageDays={setScreen ? () => setScreen("sportfest-days") : undefined}
       />
+
+      {selected && scanPhase(selected) && (() => {
+        const ph = scanPhase(selected)!;
+        const look =
+          ph.tone === "open"
+            ? { bg: "#ECFDF5", fg: "#047857", dot: "#10B981" }
+            : ph.tone === "wait"
+            ? { bg: "#FFFBEB", fg: "#92400E", dot: "#F59E0B" }
+            : { bg: "var(--muted)", fg: "var(--muted-foreground)", dot: "#9CA3AF" };
+        return (
+          <div className="flex items-center gap-3 rounded-2xl px-5 py-3 text-sm font-semibold" style={{ background: look.bg, color: look.fg }} role="status">
+            <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ background: look.dot }} />
+            {ph.text}
+          </div>
+        );
+      })()}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {[
@@ -690,7 +706,7 @@ const totalOutstanding = totalIssued - totalPaid;
                             color: "var(--primary)",
                           }}
                         >
-                          {r.year_level} - {r.section}
+                          {r.year_level}
                         </span>
                       </td>
 

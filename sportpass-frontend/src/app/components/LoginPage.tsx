@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Trophy, Eye, EyeOff, AlertCircle } from "lucide-react";
 import type { Role } from "./Layout";
 import { apiFetch, API_BASE } from "../lib/api";
+import { VerifyCodeBox } from "./VerifyEmail";
 
 interface LoginPageProps {
   onLogin: (role: Role) => void;
@@ -14,6 +15,9 @@ export function LoginPage({ onLogin, onRegister }: LoginPageProps) {
   const [showPass, setShowPass] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  // Set when the server says this account must verify its email first.
+  const [verifyEmail, setVerifyEmail] = useState<string | null>(null);
+  const [verifiedNote, setVerifiedNote] = useState("");
 
   const [slowServer, setSlowServer] = useState(false);
   const slowTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -52,6 +56,10 @@ export function LoginPage({ onLogin, onRegister }: LoginPageProps) {
       const data = await response.json().catch(() => ({}));
 
       if (!response.ok) {
+        if (data.needs_verification) {
+          setVerifyEmail(data.email || cleanEmail);
+          return;
+        }
         setError(data.message || "Login failed. Please try again.");
         return;
       }
@@ -102,6 +110,30 @@ export function LoginPage({ onLogin, onRegister }: LoginPageProps) {
             <div role="alert" className="flex items-start gap-2 p-3 rounded-xl mb-4 text-sm" style={{ background: "#FEF2F2", color: "#B91C1C" }}>
               <AlertCircle size={15} className="flex-shrink-0 mt-0.5" />
               <span>{error}</span>
+            </div>
+          )}
+
+          {verifiedNote && (
+            <div role="status" className="p-3 rounded-xl mb-4 text-sm" style={{ background: "#ECFDF5", color: "#047857" }}>
+              {verifiedNote}
+            </div>
+          )}
+
+          {verifyEmail && (
+            <div className="p-4 rounded-xl mb-4 border" style={{ background: "#FFFBEB", borderColor: "#FDE68A" }}>
+              <p className="text-sm font-semibold mb-1" style={{ color: "#92400E" }}>Verify your email first</p>
+              <p className="text-xs mb-3" style={{ color: "#92400E" }}>
+                Enter the 6-digit code we sent to {verifyEmail}. Check your spam folder too.
+              </p>
+              <VerifyCodeBox
+                email={verifyEmail}
+                codeAlreadySent
+                onVerified={() => {
+                  setVerifyEmail(null);
+                  setVerifiedNote("Your email is verified. Logging you in…");
+                  handleLogin();
+                }}
+              />
             </div>
           )}
 

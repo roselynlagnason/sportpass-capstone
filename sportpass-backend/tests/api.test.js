@@ -32,11 +32,21 @@ const fakeDb = {
     if (/SELECT day_id FROM sportfest_days WHERE sportfest_date/.test(sql)) { rows = scenario.isDay ? [{ day_id: 3 }] : []; return setImmediate(() => cb(null, rows)); }
     if (/FROM offline_scans WHERE client_id/.test(sql)) { rows = scenario.seen ? [{ status_code: 200, response: JSON.stringify({ action: "time_in", message: "Time-in recorded successfully." }) }] : []; return setImmediate(() => cb(null, rows)); }
     if (/JOIN sportfest_days sd ON sd.day_id = \?/.test(sql)) { rows = [{ amount: 60, legacy_paid: 0, paid_raw: scenario.paid ?? 0, is_over: scenario.over ?? 1 }]; return setImmediate(() => cb(null, rows)); }
+    if (/SELECT user_id, role FROM users WHERE email/.test(sql)) { rows = scenario.existingUser ? [scenario.existingUser] : []; return setImmediate(() => cb(null, rows)); }
+    if (/SELECT email FROM users WHERE user_id = \? AND role = 'admin'/.test(sql)) { rows = [{ email: scenario.notHead ? "governor@sportpass.com" : "admin@sportpass.local" }]; return setImmediate(() => cb(null, rows)); }
+    if (/SELECT user_id FROM users WHERE email = \? AND user_id <> \?/.test(sql)) { rows = scenario.emailTaken ? [{ user_id: 77 }] : []; return setImmediate(() => cb(null, rows)); }
+    if (/FROM students WHERE year_level IN/.test(sql)) { rows = scenario.noPromotable ? [] : [{ student_id: 'S1', year_level: '1st Year' }, { student_id: 'S2', year_level: '3rd Year' }]; return setImmediate(() => cb(null, rows)); }
+    if (/SELECT setting_value FROM system_settings WHERE setting_key = 'year_promotion_last'/.test(sql)) { rows = scenario.lastPromotion ? [{ setting_value: JSON.stringify({ at: '2026-11-26T00:00:00Z', moved: [['S1', '1st Year'], ['S2', '3rd Year']] }) }] : []; return setImmediate(() => cb(null, rows)); }
+    if (/verify_code_hash,\s*verify_attempts/.test(sql)) { rows = scenario.verifyUser ? [scenario.verifyUser] : []; return setImmediate(() => cb(null, rows)); }
+    if (/SELECT email, email_verified FROM users/.test(sql)) { rows = [{ email: 'ana@cec.edu.ph', email_verified: scenario.verified ? 1 : 0 }]; return setImmediate(() => cb(null, rows)); }
+    if (/COUNT\(\*\) AS admins/.test(sql)) { rows = [{ admins: scenario.admins ?? 2 }]; return setImmediate(() => cb(null, rows)); }
+    if (/WHERE u.user_id = \? AND u.role = 'admin'/.test(sql)) { rows = [{ user_id: 4, email: "officer@cec.edu.ph", student_id: scenario.officerIsStudent ? "S2" : null }]; return setImmediate(() => cb(null, rows)); }
     if (/SELECT 1 FROM students WHERE student_id/.test(sql)) { rows = scenario.idTaken ? [{ 1: 1 }] : []; return setImmediate(() => cb(null, rows)); }
     if (/information_schema/.test(sql)) rows = [{ n: 1 }];
     else if (/AS records/.test(sql)) rows = [{ records: scenario.records ?? 0 }];
     else if (/AS is_past/.test(sql)) rows = [{ is_past: scenario.past ? 1 : 0 }];
-    else if (/is_today/.test(sql)) rows = [{ is_today: scenario.today ?? 1, status: "ongoing", after_closing: scenario.afterClosing ? 1 : 0, closes_at: "17:00" }];
+    else if (/is_today/.test(sql)) rows = [{ is_today: scenario.today ?? 1, status: "ongoing", after_closing: scenario.afterClosing ? 1 : 0, closes_at: "17:00", ...(scenario.win || {}) }];
+    else if (/SELECT attendance_id, time_in, time_out FROM daily_attendance/.test(sql)) rows = scenario.winRecord ? [scenario.winRecord] : [];
     else if (/seconds_since_time_in/.test(sql)) rows = scenario.existing ? [{ attendance_id: 1, time_out: null, seconds_since_time_in: 20 }] : [];
     else if (/FROM students WHERE student_id = \? AND user_id/.test(sql)) rows = [{ first_name: "Ana", last_name: "Cruz" }];
     else if (/SELECT activity_id, (participation_points|sport_name)/.test(sql)) rows = [{ activity_id: 7, sport_name: "Chess", activity_name: "Finals", participation_points: 10, accomplishment_points: 20 }];
@@ -319,4 +329,259 @@ test("unknown photo name is not found", async () => {
   const { port } = server.address();
   const res = await fetch(`http://127.0.0.1:${port}/uploads/nothing-here.png`);
   assert.equal(res.status, 404);
+});
+
+// ---- officers (admin accounts) ------------------------------------------
+test("students can't open the officers page", async () => {
+  scenario = {};
+  const r = await call("GET", "/api/officers", student);
+  assert.equal(r.status, 403);
+});
+test("creating an officer needs a strong password", async () => {
+  scenario = {};
+  const r = await call("POST", "/api/officers", admin, { email: "officer@cec.edu.ph", password: "password123" });
+  assert.equal(r.status, 400);
+});
+test("creating an officer with a new email works", async () => {
+  scenario = {};
+  const r = await call("POST", "/api/officers", admin, { email: "officer@cec.edu.ph", password: "Officer@2026" });
+  assert.equal(r.status, 201);
+  assert.ok(queries.some((q) => /INSERT INTO users \(email, password, role\) VALUES \(\?, \?, 'admin'\)/.test(q.sql)));
+});
+test("creating an officer with an email that is already a student is refused", async () => {
+  scenario = { existingUser: { user_id: 5, role: "student" } };
+  const r = await call("POST", "/api/officers", admin, { email: "ana@cec.edu.ph", password: "Officer@2026" });
+  assert.equal(r.status, 409);
+});
+test("promoting an existing student account works", async () => {
+  scenario = { existingUser: { user_id: 5, role: "student" } };
+  const r = await call("POST", "/api/officers/promote", admin, { email: "ana@cec.edu.ph" });
+  assert.equal(r.status, 200);
+});
+test("promoting an unknown email is not found", async () => {
+  scenario = {};
+  const r = await call("POST", "/api/officers/promote", admin, { email: "nobody@cec.edu.ph" });
+  assert.equal(r.status, 404);
+});
+test("an admin can't remove their own officer access", async () => {
+  scenario = {};
+  const r = await call("PUT", "/api/officers/1/remove", admin);
+  assert.equal(r.status, 400);
+});
+test("the last officer can't be removed", async () => {
+  scenario = { admins: 1 };
+  const r = await call("PUT", "/api/officers/4/remove", admin);
+  assert.equal(r.status, 400);
+});
+test("removing an officer who is a student makes them a student again", async () => {
+  scenario = { officerIsStudent: true };
+  queries.length = 0;
+  const r = await call("PUT", "/api/officers/4/remove", admin);
+  assert.equal(r.status, 200);
+  assert.ok(queries.some((q) => /UPDATE users SET role = 'student'/.test(q.sql)));
+});
+test("other officers can't open the officers page", async () => {
+  scenario = { notHead: true };
+  const r = await call("GET", "/api/officers", admin);
+  assert.equal(r.status, 403);
+});
+test("other officers can't create officer accounts", async () => {
+  scenario = { notHead: true };
+  const r = await call("POST", "/api/officers", admin, { email: "x@cec.edu.ph", password: "Officer@2026" });
+  assert.equal(r.status, 403);
+});
+test("other officers can't remove officers", async () => {
+  scenario = { notHead: true };
+  const r = await call("PUT", "/api/officers/4/remove", admin);
+  assert.equal(r.status, 403);
+});
+
+
+// ---- students editing their own profile ---------------------------------
+test("admins can't use the student profile edit", async () => {
+  scenario = {};
+  const r = await call("PUT", "/api/auth/me/profile", admin, { contact: "09171234567" });
+  assert.equal(r.status, 403);
+});
+test("a student can't set a non-school email", async () => {
+  scenario = {};
+  const r = await call("PUT", "/api/auth/me/profile", student, { email: "ana@gmail.com" });
+  assert.equal(r.status, 400);
+});
+test("a student can't set a bad contact number", async () => {
+  scenario = {};
+  const r = await call("PUT", "/api/auth/me/profile", student, { contact: "12345" });
+  assert.equal(r.status, 400);
+});
+test("a student can't take an email another account uses", async () => {
+  scenario = { emailTaken: true };
+  const r = await call("PUT", "/api/auth/me/profile", student, { email: "taken@cec.edu.ph" });
+  assert.equal(r.status, 409);
+});
+test("a student can update their email and contact", async () => {
+  scenario = {};
+  queries.length = 0;
+  const r = await call("PUT", "/api/auth/me/profile", student, { email: "Ana.New@cec.edu.ph", contact: "0917 123 4567" });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.user.email, "ana.new@cec.edu.ph");
+  assert.equal(r.json.user.contact, "09171234567");
+  assert.ok(queries.some((q) => /UPDATE students SET contact = \? WHERE student_id = \? AND user_id = \?/.test(q.sql) && q.params.includes("S1")));
+});
+test("a weak new password is refused", async () => {
+  scenario = {};
+  const r = await call("POST", "/api/auth/change-password", student, { current_password: "Old@2026x", new_password: "password1" });
+  assert.equal(r.status, 400);
+});
+
+// ---- promoting year levels (head administrator only) ----------------------
+test("other officers can't promote year levels", async () => {
+  scenario = { notHead: true };
+  const r = await call("POST", "/api/year-levels/promote", admin);
+  assert.equal(r.status, 403);
+});
+test("students can't promote year levels", async () => {
+  scenario = {};
+  const r = await call("POST", "/api/year-levels/promote", student);
+  assert.equal(r.status, 403);
+});
+test("the head administrator promotes everyone in one statement", async () => {
+  scenario = {};
+  queries.length = 0;
+  const r = await call("POST", "/api/year-levels/promote", admin);
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.moved, 2);
+  assert.equal(queries.filter((q) => /UPDATE students SET year_level = CASE/.test(q.sql)).length, 1);
+  assert.ok(queries.some((q) => /INSERT INTO system_settings/.test(q.sql) && q.params[0] === 'year_promotion_last'));
+});
+test("promoting with nobody to promote is refused", async () => {
+  scenario = { noPromotable: true };
+  const r = await call("POST", "/api/year-levels/promote", admin);
+  assert.equal(r.status, 400);
+});
+test("undo with no promotion is refused", async () => {
+  scenario = {};
+  const r = await call("POST", "/api/year-levels/undo", admin);
+  assert.equal(r.status, 400);
+});
+test("undo moves the promoted students back", async () => {
+  scenario = { lastPromotion: true };
+  queries.length = 0;
+  const r = await call("POST", "/api/year-levels/undo", admin);
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.ok(queries.some((q) => /UPDATE students SET year_level = \? WHERE year_level = \?/.test(q.sql) && q.params[0] === '1st Year' && q.params[1] === '2nd Year'));
+  assert.ok(queries.some((q) => /DELETE FROM system_settings/.test(q.sql)));
+});
+
+// ---- email verification and email notifications (switched off by default) ---
+const crypto = require("crypto");
+const hashFor = (userId, code) => crypto.createHash("sha256").update(`${userId}:${code}:${S}`).digest("hex");
+const unverified = (over = {}) => ({ user_id: 5, email: "ana@cec.edu.ph", role: "student", email_verified: 0, verify_required: 1, verify_code_hash: hashFor(5, "123456"), verify_attempts: 0, expired: 0, ...over });
+
+test("a wrong verification code is refused", async () => {
+  scenario = { verifyUser: unverified() };
+  const r = await call("POST", "/api/auth/verify-email", null, { email: "ana@cec.edu.ph", code: "000000" });
+  assert.equal(r.status, 400);
+});
+test("the right verification code verifies the email", async () => {
+  scenario = { verifyUser: unverified() };
+  queries.length = 0;
+  const r = await call("POST", "/api/auth/verify-email", null, { email: "ana@cec.edu.ph", code: "123456" });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.ok(queries.some((q) => /SET email_verified = 1/.test(q.sql)));
+});
+test("an expired code is refused", async () => {
+  scenario = { verifyUser: unverified({ expired: 1 }) };
+  const r = await call("POST", "/api/auth/verify-email", null, { email: "ana@cec.edu.ph", code: "123456" });
+  assert.equal(r.status, 400);
+});
+test("too many wrong tries need a new code", async () => {
+  scenario = { verifyUser: unverified({ verify_attempts: 5 }) };
+  const r = await call("POST", "/api/auth/verify-email", null, { email: "ana@cec.edu.ph", code: "123456" });
+  assert.equal(r.status, 400);
+});
+test("resending a code is refused while verification is off", async () => {
+  scenario = {};
+  const r = await call("POST", "/api/auth/resend-code", null, { email: "ana@cec.edu.ph" });
+  assert.equal(r.status, 400);
+});
+test("a student can see their email status", async () => {
+  scenario = { verified: false };
+  const r = await call("GET", "/api/auth/me/email-status", student);
+  assert.equal(r.status, 200);
+  assert.equal(r.json.email_verified, false);
+  assert.equal(r.json.verification_available, false);
+});
+test("a student verifies from the profile with the right code", async () => {
+  scenario = { verifyUser: unverified({ verify_required: 0 }) };
+  const r = await call("POST", "/api/auth/me/verify-email", student, { code: "123456" });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+});
+test("the test email needs an administrator", async () => {
+  scenario = {};
+  const r = await call("POST", "/api/settings/test-email", student, { to: "x@cec.edu.ph" });
+  assert.equal(r.status, 403);
+});
+test("a notification is not emailed while email notifications are off", async () => {
+  scenario = {};
+  const r = await call("POST", "/api/notifications", admin, { title: "Hi", message: "Hello", recipient_role: "student", send_email: true });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.emailed, false);
+});
+test("changing the email asks for verification again", async () => {
+  scenario = {};
+  queries.length = 0;
+  const r = await call("PUT", "/api/auth/me/profile", student, { email: "ana.two@cec.edu.ph" });
+  assert.equal(r.status, 200);
+  assert.ok(queries.some((q) => /UPDATE users SET email = \?, email_verified = 0/.test(q.sql)));
+});
+
+// ---- scanning windows (time-in and time-out times per sportfest day) --------
+const WIN = { has_windows: 1, ti_start: "07:00", ti_end: "08:30", to_start: "16:00", to_end: "17:00" };
+test("a scan in the time-in window records time-in", async () => {
+  scenario = { today: 1, win: { ...WIN, in_time_in: 1, in_time_out: 0, before_time_in: 0 } };
+  const r = await call("POST", "/api/attendance/scan", admin, { token: studentQR, day_id: 3 });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.action, "time_in");
+});
+test("a second scan in the time-in window is refused", async () => {
+  scenario = { today: 1, win: { ...WIN, in_time_in: 1 }, winRecord: { attendance_id: 1, time_in: "07:10", time_out: null } };
+  const r = await call("POST", "/api/attendance/scan", admin, { token: studentQR, day_id: 3 });
+  assert.equal(r.status, 400);
+});
+test("a late arrival between the windows is refused", async () => {
+  scenario = { today: 1, win: { ...WIN, in_time_in: 0, in_time_out: 0, before_time_in: 0 } };
+  const r = await call("POST", "/api/attendance/scan", admin, { token: studentQR, day_id: 3 });
+  assert.equal(r.status, 400);
+  assert.match(r.json.message, /Time-in closed/);
+});
+test("a scan before the time-in window is refused", async () => {
+  scenario = { today: 1, win: { ...WIN, in_time_in: 0, in_time_out: 0, before_time_in: 1 } };
+  const r = await call("POST", "/api/attendance/scan", admin, { token: studentQR, day_id: 3 });
+  assert.equal(r.status, 400);
+  assert.match(r.json.message, /opens at/);
+});
+test("a scan in the time-out window records time-out", async () => {
+  scenario = { today: 1, win: { ...WIN, in_time_out: 1 }, winRecord: { attendance_id: 1, time_in: "07:10", time_out: null } };
+  const r = await call("POST", "/api/attendance/scan", admin, { token: studentQR, day_id: 3 });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.action, "time_out");
+});
+test("time-out without a time-in is still recorded", async () => {
+  scenario = { today: 1, win: { ...WIN, in_time_out: 1 } };
+  queries.length = 0;
+  const r = await call("POST", "/api/attendance/scan", admin, { token: studentQR, day_id: 3 });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.ok(queries.some((q) => /INSERT INTO daily_attendance \(student_id, day_id, time_out\)/.test(q.sql)));
+});
+test("scanning times must be in order", async () => {
+  scenario = {};
+  const r = await call("PUT", "/api/attendance/days/3", admin, { time_in_start: "09:00", time_in_end: "08:00", time_out_start: "16:00", time_out_end: "17:00" });
+  assert.equal(r.status, 400);
+});
+test("scanning times are saved and close the day at the end of time-out", async () => {
+  scenario = {};
+  queries.length = 0;
+  const r = await call("PUT", "/api/attendance/days/3", admin, { time_in_start: "07:00", time_in_end: "08:30", time_out_start: "16:00", time_out_end: "17:00" });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.ok(queries.some((q) => /time_in_start = \?/.test(q.sql) && /closes_at = \?/.test(q.sql)));
 });

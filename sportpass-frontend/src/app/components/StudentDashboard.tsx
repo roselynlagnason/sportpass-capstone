@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { HowToUse } from "./HowToUse";
 import {
   QrCode,
   CheckCircle,
@@ -215,7 +216,7 @@ export function StudentDashboard({ setScreen }: Props) {
             <p className="text-white/55 text-xs">Welcome back,</p>
             <h1 className="font-heading font-bold text-xl text-white">{fullName}</h1>
             <p className="text-white/60 text-sm">
-              {user.year_level || "Year Level"} · Section {user.section || "N/A"} ·{" "}
+              {user.year_level || "Year Level"} ·{" "}
               {user.student_id}
             </p>
           </div>
@@ -264,6 +265,8 @@ export function StudentDashboard({ setScreen }: Props) {
           </div>
         </div>
       </div>
+
+      <HowToUse role="student" />
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {[

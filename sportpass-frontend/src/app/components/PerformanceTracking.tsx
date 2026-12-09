@@ -166,7 +166,6 @@ export function PerformanceTracking() {
                   { label: "Student ID", value: (s) => s.student_id },
                   { label: "Name", value: (s) => fullName(s) },
                   { label: "Year", value: (s) => s.year_level },
-                  { label: "Section", value: (s) => s.section },
                   { label: "Participation Pts", value: (s) => Number(s.participation_points || 0) },
                   { label: "Accomplishment Pts", value: (s) => Number(s.accomplishment_points || 0) },
                   { label: "Total Points", value: (s) => Number(s.total_points || 0) },
@@ -405,7 +404,7 @@ export function PerformanceTracking() {
                       color: "var(--primary)",
                     }}
                   >
-                    {s.year_level} - {s.section}
+                    {s.year_level}
                   </span>
                 </div>
 
@@ -480,7 +479,7 @@ export function PerformanceTracking() {
               {fullName(selected)}
             </h4>
             <p className="text-white/70 text-sm">
-              {selected.student_id} · {selected.year_level} - {selected.section}
+              {selected.student_id} · {selected.year_level}
             </p>
           </div>
 

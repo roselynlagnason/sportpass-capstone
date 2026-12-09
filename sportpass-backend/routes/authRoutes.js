@@ -8,14 +8,94 @@ const {
   requireAuth,
   requireAdmin,
   requireStudent,
+  isHeadAdminEmail,
 } = require("../middleware/auth");
 
 const settings = require("../lib/settings");
+const mailer = require("../lib/mailer");
+const crypto = require("crypto");
 
 const router = express.Router();
 
 // School student ID numbers: exactly 9 digits, e.g. 202310259.
 const STUDENT_ID_RE = /^\d{9}$/;
+
+/* ---- Email verification ------------------------------------------------
+ * A 6-digit code is emailed to the student and expires after 10 minutes.
+ * Only students who register while verification is on must verify before
+ * logging in (verify_required = 1). Students registered earlier can still
+ * log in and verify from My Profile. */
+const verificationOn = () =>
+  Boolean(settings.get("email_verification_enabled")) && mailer.isConfigured();
+
+const codeHash = (userId, code) =>
+  crypto
+    .createHash("sha256")
+    .update(`${userId}:${String(code).trim()}:${process.env.JWT_SECRET || ""}`)
+    .digest("hex");
+
+// Makes a new code, saves its hash and emails it. cb(err, { tooSoon }).
+function issueCode(userId, email, cb) {
+  db.query(
+    "SELECT verify_sent_at > DATE_SUB(NOW(), INTERVAL 60 SECOND) AS too_soon FROM users WHERE user_id = ?",
+    [userId],
+    (err, rows) => {
+      if (err) return cb(err);
+      if (rows && rows[0] && Number(rows[0].too_soon) === 1) return cb(null, { tooSoon: true });
+      const code = String(crypto.randomInt(0, 1000000)).padStart(6, "0");
+      db.query(
+        `UPDATE users SET verify_code_hash = ?, verify_expires = DATE_ADD(NOW(), INTERVAL 10 MINUTE),
+           verify_attempts = 0, verify_sent_at = NOW() WHERE user_id = ?`,
+        [codeHash(userId, code), userId],
+        (uErr) => {
+          if (uErr) return cb(uErr);
+          mailer
+            .sendMail({
+              to: email,
+              subject: `Your SPORTPASS verification code: ${code}`,
+              text:
+                `Your SPORTPASS verification code is ${code}.\n\n` +
+                "Enter it in SPORTPASS to verify your email. The code expires in 10 minutes.\n\n" +
+                "If you didn't ask for this, you can ignore this email.",
+            })
+            .then(() => cb(null, {}))
+            .catch((mErr) => cb(mErr));
+        }
+      );
+    }
+  );
+}
+
+// Checks a code for a user row (user_id, email_verified, verify_code_hash,
+// verify_expires_passed, verify_attempts). cb(err, { ok, message }).
+function checkCode(user, code, cb) {
+  if (Number(user.email_verified) === 1) return cb(null, { ok: true, already: true });
+  if (!/^\d{6}$/.test(String(code || "").trim())) {
+    return cb(null, { ok: false, message: "Enter the 6-digit code from your email." });
+  }
+  if (!user.verify_code_hash || Number(user.expired) === 1) {
+    return cb(null, { ok: false, message: "This code has expired. Ask for a new code." });
+  }
+  if (Number(user.verify_attempts) >= 5) {
+    return cb(null, { ok: false, message: "Too many wrong tries. Ask for a new code." });
+  }
+  if (codeHash(user.user_id, code) !== user.verify_code_hash) {
+    return db.query(
+      "UPDATE users SET verify_attempts = verify_attempts + 1 WHERE user_id = ?",
+      [user.user_id],
+      (err) => cb(err, { ok: false, message: "That code is not correct." })
+    );
+  }
+  db.query(
+    `UPDATE users SET email_verified = 1, verify_required = 0, verify_code_hash = NULL,
+       verify_expires = NULL, verify_attempts = 0 WHERE user_id = ?`,
+    [user.user_id],
+    (err) => cb(err, { ok: true })
+  );
+}
+
+const VERIFY_FIELDS = `user_id, email, role, email_verified, verify_required, verify_code_hash,
+  verify_attempts, (verify_expires IS NULL OR verify_expires < NOW()) AS expired`;
 
 // Lets the registration form tell a student right away whether their
 // student ID is valid and not yet registered. Says only yes/no.
@@ -57,7 +137,7 @@ router.post("/register", upload.singlePhoto("profile_photo"), async (req, res) =
 
   if (
     !student_id || !first_name || !last_name || !email || !password || !year_level ||
-    !gender || !section || !contact
+    !gender || !contact
   ) {
     return res.status(400).json({ message: "Please fill in all required fields." });
   }
@@ -171,7 +251,24 @@ router.post("/register", upload.singlePhoto("profile_photo"), async (req, res) =
                   });
                 }
 
-                res.status(201).json({ message: "Registration successful" });
+                if (!verificationOn()) {
+                  return res.status(201).json({ message: "Registration successful" });
+                }
+
+                // Verification is on: the student verifies before the first login.
+                db.query("UPDATE users SET verify_required = 1 WHERE user_id = ?", [userId], () => {
+                  issueCode(userId, email, (codeErr) => {
+                    if (codeErr) console.log("Verification email failed:", codeErr.message);
+                    res.status(201).json({
+                      message: codeErr
+                        ? "Registration successful, but we couldn't send the verification code. Log in and tap Resend code."
+                        : `Registration successful. We sent a 6-digit code to ${email}. Log in and enter it to verify your email.`,
+                      verification_required: true,
+                      email,
+                      email_sent: !codeErr,
+                    });
+                  });
+                });
               });
             }
           );
@@ -192,6 +289,8 @@ router.post("/login", (req, res) => {
       users.email,
       users.password,
       users.role,
+      users.email_verified,
+      users.verify_required,
       students.student_id,
       students.first_name,
       students.last_name,
@@ -230,6 +329,15 @@ router.post("/login", (req, res) => {
       return res.status(400).json({ message: "Incorrect email or password." });
     }
 
+    // Students who registered while verification was on must verify first.
+    if (verificationOn() && Number(user.verify_required) === 1 && Number(user.email_verified) !== 1) {
+      return res.status(403).json({
+        message: "Please verify your email first. Enter the 6-digit code we sent to your email.",
+        needs_verification: true,
+        email: user.email,
+      });
+    }
+
     const token = jwt.sign(
       {
         type: SESSION_TOKEN_TYPE,
@@ -248,6 +356,8 @@ router.post("/login", (req, res) => {
         user_id: user.user_id,
         email: user.email,
         role: user.role,
+        email_verified: Number(user.email_verified) === 1,
+        is_head_admin: user.role === "admin" && isHeadAdminEmail(user.email),
         student_id: user.student_id,
         first_name: user.first_name,
         last_name: user.last_name,
@@ -490,8 +600,12 @@ router.post("/change-password", requireAuth, (req, res) => {
   if (!current_password || !new_password) {
     return res.status(400).json({ message: "Enter your current and new password." });
   }
-  if (String(new_password).length < 8) {
-    return res.status(400).json({ message: "The new password must be at least 8 characters." });
+  const npw = String(new_password);
+  if (npw.length < 8 || npw.length > 64 || !/[A-Z]/.test(npw) || !/[a-z]/.test(npw) ||
+      !/\d/.test(npw) || !/[^A-Za-z0-9\s]/.test(npw) || /\s/.test(npw)) {
+    return res.status(400).json({
+      message: "The new password must be 8+ characters with an uppercase letter, a lowercase letter, a number and a special character, and no spaces.",
+    });
   }
 
   db.query("SELECT password FROM users WHERE user_id = ?", [req.user.user_id], async (err, rows) => {
@@ -507,6 +621,162 @@ router.post("/change-password", requireAuth, (req, res) => {
       res.json({ message: "Password changed." });
     });
   });
+});
+
+/* ---- Email verification endpoints ---------------------------------------- */
+
+// From the login page (no session yet): verify with the email and the code.
+router.post("/verify-email", (req, res) => {
+  const email = String(req.body.email || "").trim();
+  db.query(`SELECT ${VERIFY_FIELDS} FROM users WHERE email = ? LIMIT 1`, [email], (err, rows) => {
+    if (err) return res.status(500).json({ message: "Database error" });
+    if (!rows || rows.length === 0) return res.status(400).json({ message: "That code is not correct." });
+    checkCode(rows[0], req.body.code, (cErr, result) => {
+      if (cErr) return res.status(500).json({ message: "Database error" });
+      if (!result.ok) return res.status(400).json({ message: result.message });
+      res.json({ message: "Your email is verified. You can now log in." });
+    });
+  });
+});
+
+// From the login page: send a new code. Says the same thing whether or
+// not the email exists, so it can't be used to find accounts.
+router.post("/resend-code", (req, res) => {
+  if (!verificationOn()) return res.status(400).json({ message: "Email verification is not turned on." });
+  const email = String(req.body.email || "").trim();
+  const generic = { message: "If that account needs verifying, a new code has been sent. Check your inbox and spam folder." };
+  db.query(`SELECT ${VERIFY_FIELDS} FROM users WHERE email = ? LIMIT 1`, [email], (err, rows) => {
+    if (err) return res.status(500).json({ message: "Database error" });
+    const user = rows && rows[0];
+    if (!user || Number(user.email_verified) === 1) return res.json(generic);
+    issueCode(user.user_id, user.email, (iErr, info) => {
+      if (iErr) {
+        console.log("Verification email failed:", iErr.message);
+        return res.status(502).json({ message: "We couldn't send the code right now. Try again in a few minutes." });
+      }
+      if (info.tooSoon) return res.status(429).json({ message: "Please wait a minute before asking for another code." });
+      res.json(generic);
+    });
+  });
+});
+
+// Logged-in students (e.g. registered before verification): status, send, verify.
+router.get("/me/email-status", requireAuth, requireStudent, (req, res) => {
+  db.query("SELECT email, email_verified FROM users WHERE user_id = ?", [req.user.user_id], (err, rows) => {
+    if (err || !rows || rows.length === 0) return res.status(500).json({ message: "Database error" });
+    res.json({
+      email: rows[0].email,
+      email_verified: Number(rows[0].email_verified) === 1,
+      verification_available: verificationOn(),
+    });
+  });
+});
+
+router.post("/me/send-verification", requireAuth, requireStudent, (req, res) => {
+  if (!verificationOn()) return res.status(400).json({ message: "Email verification is not turned on." });
+  db.query("SELECT email, email_verified FROM users WHERE user_id = ?", [req.user.user_id], (err, rows) => {
+    if (err || !rows || rows.length === 0) return res.status(500).json({ message: "Database error" });
+    if (Number(rows[0].email_verified) === 1) return res.json({ message: "Your email is already verified." });
+    issueCode(req.user.user_id, rows[0].email, (iErr, info) => {
+      if (iErr) {
+        console.log("Verification email failed:", iErr.message);
+        return res.status(502).json({ message: "We couldn't send the code right now. Try again in a few minutes." });
+      }
+      if (info.tooSoon) return res.status(429).json({ message: "Please wait a minute before asking for another code." });
+      res.json({ message: `We sent a 6-digit code to ${rows[0].email}. Check your inbox and spam folder.` });
+    });
+  });
+});
+
+router.post("/me/verify-email", requireAuth, requireStudent, (req, res) => {
+  db.query(`SELECT ${VERIFY_FIELDS} FROM users WHERE user_id = ? LIMIT 1`, [req.user.user_id], (err, rows) => {
+    if (err || !rows || rows.length === 0) return res.status(500).json({ message: "Database error" });
+    checkCode(rows[0], req.body.code, (cErr, result) => {
+      if (cErr) return res.status(500).json({ message: "Database error" });
+      if (!result.ok) return res.status(400).json({ message: result.message });
+      res.json({ message: "Your email is verified.", email_verified: true });
+    });
+  });
+});
+
+/* Students: update their own email, contact number and profile photo.
+ * Name, student ID and year level stay as registered (administrators edit those). */
+router.put("/me/profile", requireAuth, requireStudent, upload.singlePhoto("profile_photo"), (req, res) => {
+  const email = req.body.email !== undefined ? String(req.body.email).trim().toLowerCase() : null;
+  const contact = req.body.contact !== undefined ? String(req.body.contact).replace(/[\s-]/g, "") : null;
+
+  if (email === null && contact === null && !req.file) {
+    return res.status(400).json({ message: "Nothing to update." });
+  }
+  if (email !== null) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ message: "Please enter a valid email address." });
+    }
+    const schoolDomain = (process.env.SCHOOL_EMAIL_DOMAIN || "cec.edu.ph").toLowerCase();
+    if (!email.endsWith(`@${schoolDomain}`)) {
+      return res.status(400).json({ message: `Use your school email address (ending in @${schoolDomain}).` });
+    }
+  }
+  if (contact !== null && !/^(09|\+639)\d{9}$/.test(contact)) {
+    return res.status(400).json({ message: "Enter an 11-digit mobile number, like 09171234567." });
+  }
+
+  const userId = req.user.user_id;
+  const studentId = req.user.student_id;
+
+  const updateStudent = () => {
+    const sets = [];
+    const params = [];
+    if (contact !== null) { sets.push("contact = ?"); params.push(contact); }
+    let photoName = null;
+    if (req.file) {
+      photoName = upload.photoName(req.file);
+      sets.push("profile_photo = ?", "photo_data = ?", "photo_type = ?");
+      params.push(photoName, req.file.buffer, req.file.mimetype);
+    }
+    const done = () => {
+      const updated = {};
+      if (email !== null) {
+        updated.email = email;
+        updated.email_verified = false;
+      }
+      if (contact !== null) updated.contact = contact;
+      if (photoName) updated.profile_photo = photoName;
+      res.json({ message: "Profile updated.", user: updated });
+    };
+    if (sets.length === 0) return done();
+    params.push(studentId, userId);
+    db.query(
+      `UPDATE students SET ${sets.join(", ")} WHERE student_id = ? AND user_id = ?`,
+      params,
+      (err) => {
+        if (err) return res.status(500).json({ message: "Could not update your profile." });
+        done();
+      }
+    );
+  };
+
+  if (email === null) return updateStudent();
+
+  db.query(
+    "SELECT user_id FROM users WHERE email = ? AND user_id <> ? LIMIT 1",
+    [email, userId],
+    (err, rows) => {
+      if (err) return res.status(500).json({ message: "Database error" });
+      if (rows.length > 0) {
+        return res.status(409).json({ message: "Another account already uses this email." });
+      }
+      db.query("UPDATE users SET email = ?, email_verified = 0 WHERE user_id = ?", [email, userId], (updErr) => {
+        if (updErr) {
+          if (updErr.code === "ER_DUP_ENTRY") {
+            return res.status(409).json({ message: "Another account already uses this email." });
+          }
+          return res.status(500).json({ message: "Could not update your email." });
+        }
+        updateStudent();
+      });
+    }
+  );
 });
 
 // The QR is always made for the logged-in student. Any student_id sent in

@@ -20,8 +20,9 @@ export function ChangePassword() {
     e.preventDefault();
     setMessage(null);
 
-    if (next.length < 8) {
-      setMessage({ ok: false, text: "The new password must be at least 8 characters." });
+    if (next.length < 8 || next.length > 64 || !/[A-Z]/.test(next) || !/[a-z]/.test(next) ||
+        !/\d/.test(next) || !/[^A-Za-z0-9\s]/.test(next) || /\s/.test(next)) {
+      setMessage({ ok: false, text: "Use 8+ characters with an uppercase letter, a lowercase letter, a number and a special character, and no spaces." });
       return;
     }
     if (next !== confirm) {
@@ -75,7 +76,7 @@ export function ChangePassword() {
         </div>
         <div>
           <label htmlFor="pw-new" className="text-sm font-semibold text-foreground mb-1.5 block">New password</label>
-          <input id="pw-new" type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} placeholder="Min. 8 characters" className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none" style={inputStyle} />
+          <input id="pw-new" type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} placeholder="e.g. Sportfest@2026" className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none" style={inputStyle} />
         </div>
         <div>
           <label htmlFor="pw-confirm" className="text-sm font-semibold text-foreground mb-1.5 block">Confirm new password</label>

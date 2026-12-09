@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { getSettings } from "../lib/settings";
 import { Bell, Plus } from "lucide-react";
 import { apiFetch } from "../lib/api";
 
@@ -81,6 +82,8 @@ export function Notifications() {
     type: "activity",
   });
   const [sending, setSending] = useState(false);
+  const [sendEmail, setSendEmail] = useState(false);
+  const emailOn = Boolean(getSettings().email_notifications_enabled);
   const [formError, setFormError] = useState("");
 
   const load = async () => {
@@ -158,6 +161,7 @@ export function Notifications() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...form,
+          send_email: emailOn && sendEmail && form.recipient_role !== "admin",
           title: form.title.trim(),
           message: form.message.trim(),
           created_by: user.user_id || null,
@@ -381,6 +385,12 @@ export function Notifications() {
                   <option value="system">System</option>
                 </select>
               </div>
+              {emailOn && form.recipient_role !== "admin" && (
+                <label className="flex items-center gap-2 text-sm text-foreground cursor-pointer">
+                  <input type="checkbox" checked={sendEmail} onChange={(e) => setSendEmail(e.target.checked)} />
+                  Also send it to every student's email
+                </label>
+              )}
               {formError && <p className="text-sm" style={{ color: "#EF4444" }}>{formError}</p>}
             </div>
             <div className="flex gap-3 mt-5">

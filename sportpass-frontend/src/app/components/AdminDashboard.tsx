@@ -539,7 +539,7 @@ value={peso(summary.outstanding_fines)}
                     </p>
 
                     <p className="text-xs text-muted-foreground">
-                      {s.year_level} - {s.section}
+                      {s.year_level}
                     </p>
                   </div>
 
