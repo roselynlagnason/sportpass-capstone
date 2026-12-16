@@ -61,6 +61,7 @@ export function ActivityManagement() {
   const [selectedActivity, setSelectedActivity] = useState<any | null>(null);
   const [qrCodes, setQrCodes] = useState<any[]>([]);
   const [qrSecondsLeft, setQrSecondsLeft] = useState(0);
+  const [qrView, setQrView] = useState("participation");
   const qrLoading = useRef(false);
 
   const [form, setForm] = useState({
@@ -152,6 +153,7 @@ export function ActivityManagement() {
   };
 
   const openManageQR = async (activity: any) => {
+    setQrView("participation");
     setSelectedActivity(activity);
 
     if (await loadQRCodes(activity.activity_id)) {
@@ -238,11 +240,14 @@ export function ActivityManagement() {
     const keyword = search.toLowerCase();
 
     return (
-      (a.activity_name.toLowerCase().includes(keyword) ||
-        a.sport_name.toLowerCase().includes(keyword)) &&
+      ((a.activity_name || "").toLowerCase().includes(keyword) ||
+        (a.sport_name || "").toLowerCase().includes(keyword) ||
+        (a.activity_location || "").toLowerCase().includes(keyword)) &&
       (sport === "All" || a.sport_name === sport)
     );
-  });
+  })
+  // Newest first, so a freshly created activity shows at the top.
+  .sort((x, y) => Number(y.activity_id) - Number(x.activity_id));
 
   const stats = {
     total: activities.length,
@@ -342,7 +347,7 @@ export function ActivityManagement() {
           />
           <input
             type="text"
-            placeholder="Search activities..."
+            placeholder="Search activities by name, sport or location..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-full pl-10 pr-4 py-2.5 rounded-xl border text-sm outline-none"
@@ -494,10 +499,29 @@ export function ActivityManagement() {
                 No QR codes found for this activity.
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {qrCodes.map((qr) => (
-                  <QRCard key={qr.qr_type} qr={qr} />
-                ))}
+              <div className="space-y-4">
+                {/* Switch between the QR codes: only one is shown at a time. */}
+                <div
+                  className="flex gap-1 p-1 rounded-xl border w-fit mx-auto"
+                  style={{ borderColor: "var(--border)", background: "var(--muted)" }}
+                >
+                  {qrCodes.map((qr) => {
+                    const active = (qrCodes.find((q) => q.qr_type === qrView) || qrCodes[0]).qr_type === qr.qr_type;
+                    return (
+                      <button
+                        key={qr.qr_type}
+                        onClick={() => setQrView(qr.qr_type)}
+                        className={`px-4 py-2 rounded-lg text-sm font-semibold capitalize transition-all ${active ? "text-white" : "text-muted-foreground hover:text-foreground"}`}
+                        style={active ? { background: "var(--primary)" } : undefined}
+                      >
+                        {qr.qr_type} QR
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="max-w-md mx-auto">
+                  <QRCard qr={qrCodes.find((q) => q.qr_type === qrView) || qrCodes[0]} />
+                </div>
               </div>
             )}
           </div>

@@ -93,9 +93,25 @@ app.get("/", (req, res) => {
 });
 
 // Apply database updates, then load saved settings.
+// Notifications older than 30 days are deleted (their read records go with
+// them). Runs at startup and then once a day.
+function purgeOldNotifications() {
+  db.query(
+    "DELETE FROM notifications WHERE created_at < (NOW() - INTERVAL 30 DAY)",
+    (err, result) => {
+      if (err) return console.log("Notification cleanup failed:", err.message);
+      if (result && result.affectedRows) {
+        console.log(`Notification cleanup: removed ${result.affectedRows} older than 30 days.`);
+      }
+    }
+  );
+}
+
 migrate(db, () => {
   settings.load(db);
   copyDiskPhotosToDatabase(db);
+  purgeOldNotifications();
+  setInterval(purgeOldNotifications, 24 * 60 * 60 * 1000);
 });
 
 const PORT = process.env.PORT || 5000;

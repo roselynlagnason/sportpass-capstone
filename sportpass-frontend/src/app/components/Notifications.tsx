@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getSettings } from "../lib/settings";
-import { Bell, Plus } from "lucide-react";
+import { Bell, Plus, Search } from "lucide-react";
 import { apiFetch } from "../lib/api";
 
 interface NotificationItem {
@@ -68,6 +68,7 @@ export function Notifications() {
   const isAdmin = user.role === "admin";
 
   const [filter, setFilter] = useState("all");
+  const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const [notifs, setNotifs] = useState<NotificationItem[]>([]);
@@ -116,10 +117,14 @@ export function Notifications() {
 
   const unread = notifs.filter((n) => !isRead(n)).length;
   const PAGE_SIZE = 10;
+  const keyword = search.trim().toLowerCase();
   const filtered = notifs.filter(
     (n) =>
-      filter === "all" ||
-      (filter === "unread" ? !isRead(n) : n.type === filter)
+      (filter === "all" ||
+        (filter === "unread" ? !isRead(n) : n.type === filter)) &&
+      (!keyword ||
+        (n.title || "").toLowerCase().includes(keyword) ||
+        (n.message || "").toLowerCase().includes(keyword))
   );
 
   const markRead = async (n: NotificationItem) => {
@@ -214,6 +219,22 @@ export function Notifications() {
         </div>
       </div>
 
+      {/* Search */}
+      <div className="relative">
+        <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+        <input
+          type="text"
+          placeholder="Search notifications..."
+          value={search}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setPage(1);
+          }}
+          className="w-full pl-10 pr-4 py-2.5 rounded-xl border text-sm outline-none"
+          style={{ background: "var(--card)", borderColor: "var(--border)", color: "var(--foreground)" }}
+        />
+      </div>
+
       {/* Filters */}
       <div className="flex gap-2 flex-wrap">
         {[
@@ -249,7 +270,7 @@ export function Notifications() {
             ? isAdmin
               ? "No notifications sent yet. Use Send Notification to post the first one."
               : "No notifications yet."
-            : "No notifications match this filter."}
+            : "No notifications match your search or filter."}
         </div>
       ) : (
         <div className="space-y-3">

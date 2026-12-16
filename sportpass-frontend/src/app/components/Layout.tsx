@@ -42,8 +42,8 @@ interface LoggedUser {
 const navItems: NavItem[] = [
   { icon: <LayoutDashboard size={18} />, label: "Dashboard", screen: "admin-dashboard", roles: ["admin"] },
   { icon: <Users size={18} />, label: "Student Management", screen: "students", roles: ["admin"] },
-  { icon: <Calendar size={18} />, label: "Activity Management", screen: "activities", roles: ["admin"] },
   { icon: <CalendarDays size={18} />, label: "Sportfest Days", screen: "sportfest-days", roles: ["admin"] },
+  { icon: <Calendar size={18} />, label: "Activity Management", screen: "activities", roles: ["admin"] },
   { icon: <ClipboardList size={18} />, label: "Attendance Monitoring", screen: "attendance", roles: ["admin"] },
   { icon: <DollarSign size={18} />, label: "Fine Monitoring", screen: "fines", roles: ["admin"] },
   { icon: <TrendingUp size={18} />, label: "Performance Tracking", screen: "performance", roles: ["admin"] },
