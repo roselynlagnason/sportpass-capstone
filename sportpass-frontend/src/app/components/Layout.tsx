@@ -127,10 +127,15 @@ export function Layout({ currentScreen, setScreen, role, onLogout, children }: L
     item => item.roles.includes(role) && (item.screen !== "officers" || user?.is_head_admin)
   );
 
+  // Only the head administrator (admin@sportpass.local) is shown as
+  // Administrator; every other admin account is an Officer.
+  const roleLabel =
+    role === "admin" ? (user?.is_head_admin ? "Administrator" : "Officer") : "Student";
+
   const fullName =
     user?.full_name ||
     `${user?.first_name || ""} ${user?.last_name || ""}`.trim() ||
-    (role === "admin" ? "Administrator" : "Student");
+    roleLabel;
 
   const initials =
     user?.first_name && user?.last_name
@@ -183,7 +188,7 @@ export function Layout({ currentScreen, setScreen, role, onLogout, children }: L
           <div className="flex items-center gap-2 px-3 py-2 rounded-xl" style={{ background: "rgba(255,255,255,0.07)" }}>
             {role === "admin" ? <Shield size={14} style={{ color: "var(--accent)" }} /> : <GraduationCap size={14} style={{ color: "var(--accent)" }} />}
             <span className="text-white/80 text-xs font-semibold">
-              {role === "admin" ? "Administrator" : "Student"}
+              {roleLabel}
             </span>
             <span className="ml-auto w-2 h-2 rounded-full bg-green-400" />
           </div>
