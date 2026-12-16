@@ -132,10 +132,14 @@ export function Layout({ currentScreen, setScreen, role, onLogout, children }: L
   const roleLabel =
     role === "admin" ? (user?.is_head_admin ? "Administrator" : "Officer") : "Student";
 
+  // The server sends the placeholder "Administrator" as full_name for admin
+  // accounts without a student profile, so show the role label instead.
   const fullName =
-    user?.full_name ||
-    `${user?.first_name || ""} ${user?.last_name || ""}`.trim() ||
-    roleLabel;
+    role === "admin" && !(user?.first_name && user?.last_name)
+      ? roleLabel
+      : user?.full_name ||
+        `${user?.first_name || ""} ${user?.last_name || ""}`.trim() ||
+        roleLabel;
 
   const initials =
     user?.first_name && user?.last_name
